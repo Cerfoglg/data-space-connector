@@ -84,6 +84,40 @@ The command configures Squid for its own API calls, so it does not depend on the
 
 Do not run `seed`, `test`, `prepare`, or `portal-prepare --reset` again between checkout and the final `portal-after` command. Reset commands erase the order and its PAP entitlement. The former `api-prepare`, `api-before`, and `api-after` names remain compatibility aliases for the corresponding `portal-*` commands.
 
+### Show the access policy
+
+The Marketplace product's authorization template is the standalone
+[energy-insights-portal.json](../it/src/test/resources/policies/energy-insights-portal.json).
+Show it directly during the demonstration:
+
+```shell
+jq . it/src/test/resources/policies/energy-insights-portal.json
+```
+
+| Policy field | Meaning in this demo |
+| --- | --- |
+| `odrl:target` | Entities of type `EnergyReport`; this is an entity-type restriction, not a portal URL or a single report ID. |
+| `odrl:assignee` | Requires both the `READER` role and `LegalPersonCredential`. |
+| `odrl:action` | Grants `odrl:read`, not write access. |
+| `@id` / `odrl:uid` | Identifies the policy as `https://mp-operation.org/policy/common/energy-insights-portal`. |
+
+The seed loads this JSON into the Product Specification's `policyConfig` characteristic without
+rebuilding the policy in Java. The separate `credentialsConfig` characteristic selects `READER`
+roles targeted at `did:web:mp-operations.org`. When the buyer's order becomes `completed`, Contract
+Management scopes the permission to that buyer and installs it in PAP. APISIX asks OPA to evaluate
+the resulting permission on each protected data request; OPA does not query the order status.
+
+This file is the catalog template, not a buyer's active entitlement. Do not post it directly to PAP
+for this demonstration: the purchase flow supplies the buyer-specific scope. The older
+`it/src/test/resources/policies/energyReport.json` belongs to the general local-deployment flow
+and uses `vc:any`; it is not the purchase-gated portal template.
+
+Editing the JSON takes effect on the next seed run; it does not update an existing catalog or
+installed entitlement. Use the preparation/reset step above only when starting a fresh purchase
+demonstration. If you change the required role or credential type, also update the seed's
+`credentialsConfig`, credential fixtures, and access assertions. The gateway route remains in
+`k3s/provider.yaml`.
+
 ## 4. Build and install the local Wallet
 
 Build the Wallet only after the cluster is running, because the helper embeds the current cluster CA:

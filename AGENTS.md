@@ -3,7 +3,7 @@
 This file is the working map for agents modifying this repository. It applies to the entire repository. Read it before
 starting a task, then open only the task-specific documentation and source files linked below.
 
-Last consolidated for the local Marketplace and Energy Insights work on 2026-07-21. Update this file whenever those
+Last updated for the standalone Energy Insights policy on 2026-09-18. Update this file whenever those
 workflows or their source-of-truth locations change.
 
 ## Repository purpose
@@ -43,6 +43,7 @@ supporting infrastructure into a Maven-managed k3s container.
 - Local integration scenarios: `it/src/test/resources/it/local_deployment.feature` and
   `it/src/test/resources/it/local_marketplace.feature`
 - Shared Marketplace test implementation: `it/src/test/java/org/fiware/dataspace/it/components/StandardStepDefinitions.java`
+- Energy Insights catalog policy template: `it/src/test/resources/policies/energy-insights-portal.json`
 
 ## Source and build map
 
@@ -189,6 +190,13 @@ launched Product Specification with four characteristics:
 - `endpointDescription`
 - `credentialsConfig`
 - `policyConfig`
+
+Energy Insights loads its `policyConfig` unchanged from
+`it/src/test/resources/policies/energy-insights-portal.json`; edit that file to present or change its ODRL template.
+Its `credentialsConfig` is still assembled by the Java builder. Keep role/type changes aligned with that configuration,
+credential fixtures, and the existing access assertions. The K8S examples still build their policies in Java.
+The separate `policies/energyReport.json` is a general local-deployment policy with `vc:any`, not the purchase template.
+Policy JSON edits take effect on the next seed run, not in already installed catalog/PAP state.
 
 `credentialsConfig` declares the accepted credential type and a role claim. In the demo, its role path selects roles
 targeted at the provider DID:

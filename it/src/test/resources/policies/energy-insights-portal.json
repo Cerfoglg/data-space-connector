@@ -1,0 +1,51 @@
+{
+  "@context": {
+    "odrl": "http://www.w3.org/ns/odrl/2/"
+  },
+  "@id": "https://mp-operation.org/policy/common/energy-insights-portal",
+  "odrl:uid": "https://mp-operation.org/policy/common/energy-insights-portal",
+  "@type": "odrl:Policy",
+  "odrl:permission": {
+    "odrl:assigner": "https://www.mp-operation.org/",
+    "odrl:target": {
+      "@type": "odrl:AssetCollection",
+      "odrl:source": "urn:asset",
+      "odrl:refinement": [
+        {
+          "@type": "odrl:Constraint",
+          "odrl:leftOperand": "ngsi-ld:entityType",
+          "odrl:operator": "odrl:eq",
+          "odrl:rightOperand": "EnergyReport"
+        }
+      ]
+    },
+    "odrl:assignee": {
+      "@type": "odrl:PartyCollection",
+      "odrl:source": "urn:user",
+      "odrl:refinement": {
+        "@type": "odrl:LogicalConstraint",
+        "odrl:and": [
+          {
+            "@type": "odrl:Constraint",
+            "odrl:leftOperand": "vc:role",
+            "odrl:operator": "odrl:hasPart",
+            "odrl:rightOperand": {
+              "@value": "READER",
+              "@type": "xsd:string"
+            }
+          },
+          {
+            "@type": "odrl:Constraint",
+            "odrl:leftOperand": "vc:type",
+            "odrl:operator": "odrl:hasPart",
+            "odrl:rightOperand": {
+              "@value": "LegalPersonCredential",
+              "@type": "xsd:string"
+            }
+          }
+        ]
+      }
+    },
+    "odrl:action": "odrl:read"
+  }
+}

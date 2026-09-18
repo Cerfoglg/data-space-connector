@@ -1315,21 +1315,26 @@ public class StandardStepDefinitions extends StepDefintions {
     }
 
     /**
-     * Creates the paid Energy Insights Portal product specification. Contract Management uses its
-     * credential and policy characteristics to authorize a consumer LegalPersonCredential carrying
-     * the READER role after the order is completed.
+     * Creates the Energy Insights Portal product specification from its standalone JSON policy.
+     * Contract Management uses its credential and policy characteristics to authorize a consumer
+     * LegalPersonCredential carrying the READER role after the order is completed.
      */
     @When("The provider creates an Energy Insights Portal product specification with credentials and policy config.")
     public void createEnergyPortalProductSpec() throws Exception {
-        productSpecEnergyPortalId = createProductSpecWithPolicy(
-                ENERGY_PORTAL_PRODUCT_SPEC_NAME,
-                "Open the Wallet-gated portal to view the provider's protected daily energy report.",
-                ENERGY_PORTAL_ADDRESS + "/",
-                ENERGY_PORTAL_POLICY_ID,
-                "odrl:read",
-                "LegalPersonCredential",
-                "READER",
-                buildEnergyReportPolicyRefinements());
+        String policyResource = "/policies/energy-insights-portal.json";
+        try (InputStream policyStream = getClass().getResourceAsStream(policyResource)) {
+            if (policyStream == null) {
+                throw new IOException("Missing Energy Insights policy resource: " + policyResource);
+            }
+            Map<String, Object> policy = OBJECT_MAPPER.readValue(policyStream, new TypeReference<>() {});
+            productSpecEnergyPortalId = createProductSpecWithPolicy(
+                    ENERGY_PORTAL_PRODUCT_SPEC_NAME,
+                    "Open the Wallet-gated portal to view the provider's protected daily energy report.",
+                    ENERGY_PORTAL_ADDRESS + "/",
+                    "LegalPersonCredential",
+                    "READER",
+                    policy);
+        }
     }
 
     /**
@@ -1927,16 +1932,6 @@ public class StandardStepDefinitions extends StepDefintions {
                                                String policyId, String policyAction,
                                                String credentialType, String requiredRole,
                                                List<Map<String, Object>> targetRefinements) throws Exception {
-        String sellerOrganizationId = ensureProviderMarketplaceOrganization();
-
-        // Build credentials config characteristic
-        Map<String, Object> credentialsValue = Map.of(
-                "credentialsType", credentialType,
-                "claims", List.of(
-                        Map.of("name", "roles",
-                                "path", "$.roles[?(@.target==\"" + MPOperationsEnvironment.PROVIDER_DID + "\")].names[*]",
-                                "allowedValues", List.of(requiredRole))));
-
         // Build ODRL policy for policyConfig
         Map<String, Object> odrlPolicy = new LinkedHashMap<>();
         odrlPolicy.put("@context", Map.of("odrl", "http://www.w3.org/ns/odrl/2/"));
@@ -1966,6 +1961,24 @@ public class StandardStepDefinitions extends StepDefintions {
                                         "odrl:rightOperand", Map.of("@value", credentialType, "@type", "xsd:string"))))));
         permission.put("odrl:action", policyAction);
         odrlPolicy.put("odrl:permission", permission);
+
+        return createProductSpecWithPolicy(specName, description, endpointUrl, credentialType, requiredRole, odrlPolicy);
+    }
+
+    /**
+     * Publishes a product specification using the supplied ODRL policy unchanged, whether loaded
+     * from a JSON resource or built by the K8S fixtures.
+     */
+    private String createProductSpecWithPolicy(String specName, String description, String endpointUrl,
+                                               String credentialType, String requiredRole,
+                                               Map<String, Object> odrlPolicy) throws Exception {
+        String sellerOrganizationId = ensureProviderMarketplaceOrganization();
+        Map<String, Object> credentialsValue = Map.of(
+                "credentialsType", credentialType,
+                "claims", List.of(
+                        Map.of("name", "roles",
+                                "path", "$.roles[?(@.target==\"" + MPOperationsEnvironment.PROVIDER_DID + "\")].names[*]",
+                                "allowedValues", List.of(requiredRole))));
 
         ProductSpecificationCreateVO pscVo = new ProductSpecificationCreateVO()
                 .brand("M&P Operations")
@@ -2104,17 +2117,6 @@ public class StandardStepDefinitions extends StepDefintions {
                         "odrl:leftOperand", "ngsi-ld:entityType",
                         "odrl:operator", "odrl:eq",
                         "odrl:rightOperand", "K8SCluster"));
-    }
-
-    /**
-     * Restricts the Energy Insights Portal product to reads of EnergyReport entities.
-     */
-    private List<Map<String, Object>> buildEnergyReportPolicyRefinements() {
-        return List.of(
-                Map.of("@type", "odrl:Constraint",
-                        "odrl:leftOperand", "ngsi-ld:entityType",
-                        "odrl:operator", "odrl:eq",
-                        "odrl:rightOperand", "EnergyReport"));
     }
 
     private Request createEnergyReportReadRequest(String accessToken) {

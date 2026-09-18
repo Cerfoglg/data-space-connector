@@ -37,6 +37,8 @@ The check follows the portless routes through Squid and verifies that the login 
 
 The portal offering contains the `credentialsConfig` and ODRL `policyConfig` characteristics that Contract Management needs to activate real data access. A basic offering created only through the UI is useful for a catalog tour but does not carry this entitlement configuration.
 
+The seed loads `policyConfig` from [energy-insights-portal.json](../it/src/test/resources/policies/energy-insights-portal.json). This is the actual catalog template used by the demo: read access to `EnergyReport` entities for a `LegalPersonCredential` with `READER`. The runbook's [policy walkthrough](../demo/MARKETPLACE_RUNBOOK.md#show-the-access-policy) explains each field and how a completed order turns the template into a buyer-specific entitlement.
+
 1. Configure the demo browser to use an **HTTP proxy** at `127.0.0.1:8888` for all requests and open the portless URL `https://marketplace.127.0.0.1.nip.io/`.
 2. With the cluster running, run `./demo/prepare-wallet-apk.sh`, transfer `demo/.state/wallet/EUDI-wallet-FIWARE-local.apk` to the Android phone, and install it. Put the phone on the same network as the laptop and configure its Wi-Fi proxy to the laptop's LAN IP on port `8888`. If the unmodified EUDI Wallet is already installed, uninstall it before this first patched install because the APK signatures differ.
 3. In the proxied browser, sign in to the [provider Keycloak account](https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/oid4vci) as `employee@provider.org` / `test`, issue `user-sd` to the wallet, then use **Login** in the Marketplace and inspect the launched Energy offering.
