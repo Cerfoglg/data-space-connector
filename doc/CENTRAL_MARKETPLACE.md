@@ -235,7 +235,7 @@ In order to keep the demo environment manageable, the Consumer-Organization will
 Create a UserCredential for the consumer:
 
 ```shell
-export CONSUMER_USER_CREDENTIAL=$(./doc/scripts/get_credential.sh https://keycloak-consumer.127.0.0.1.nip.io user-sd employee vc+sd-jwt); echo ${CONSUMER_USER_CREDENTIAL}
+export CONSUMER_USER_CREDENTIAL=$(./doc/scripts/get_credential.sh https://keycloak-consumer.127.0.0.1.nip.io user-sd employee); echo ${CONSUMER_USER_CREDENTIAL}
 ```
 Create an OperatorCredential for the consumer:
 

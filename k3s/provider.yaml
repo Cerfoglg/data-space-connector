@@ -177,7 +177,11 @@ decentralizedIam:
                     jwtInclusion:
                       enabled: true
                       fullInclusion: true
-          - id: bae
+          # The Logic Proxy uses this DID as its OID4VP client_id. The
+          # verifier looks up presentation/DCQL configuration by that exact
+          # value, so a short alias such as "bae" leaves the login QR without
+          # a credential query.
+          - id: did:web:mp-operations.org
             defaultOidcScope: "openid learcredential"
             authorizationType: "FRONTEND_V2"
             oidcScopes:
@@ -895,6 +899,7 @@ marketplace:
         port: 8080
         path: /tmf-api/resourceInventoryManagement/v4
   bizEcosystemLogicProxy:
+    dataSpaceEnabled: true
     statefulset:
       image:
         tag: 11.11.1
@@ -927,8 +932,11 @@ marketplace:
         value: did:web:mp-operations.org
       - name: BAE_LP_SIOP_PRIVATE_KEY_PEM
         value: /certs-did/tls.key
-      - name: DATASPACE_ENABLED
-        value: "true"
+      # In this local demo, Register is a shortcut to buyer credential
+      # onboarding. Seller issuance still uses the provider link documented in
+      # doc/MARKETPLACE_INTEGRATION.md.
+      - name: BAE_LP_DOME_REGISTER
+        value: https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci
     extraVolumeMounts:
       - name: did-priv-key
         mountPath: /certs-did
@@ -1064,6 +1072,7 @@ keycloak:
     # `issueCredentialsToUsers` auto-populates every user with the full set of VCs
     # declared in `realm.verifiableCredentials` below.
     wallets:
+      enabled: true
       issueCredentialsToUsers: true
     # -- VCs migrated to the post-KC 26.4 OID4VC model: each entry renders one
     # ClientScope with protocol "oid4vc". Attributes are attached to the scope
@@ -1082,7 +1091,10 @@ keycloak:
           # listed claim names`. roles/email are the domain-specific visible claims.
           credential_build_config.sd_jwt.visible_claims: "iss,iat,nbf,exp,cnf,vct,status,roles,email"
           sd_jwt.number_of_decoys: "3"
-          binding_required: "false"
+          # The EUDI Wallet creates its credential request only when issuer
+          # metadata advertises a supported holder proof. Marketplace login
+          # also requires the resulting SD-JWT to be holder-bound.
+          binding_required: "true"
           binding_required_proof_types: "jwt"
           cryptographic_binding_methods_supported: "jwk"
         protocolMappers:
@@ -1114,7 +1126,7 @@ keycloak:
             protocolMapper: oid4vc-target-role-mapper
             config:
               claim.name: roles
-              clientId: did:web:fancy-marketplace.biz
+              clientId: did:web:mp-operations.org
           - name: usd-list-claim-mapper
             protocol: oid4vc
             protocolMapper: oid4vc-status-list-claim-mapper
@@ -1258,6 +1270,16 @@ keycloak:
           "name": "admin",
           "description": "admin role to be used when operating the provider.",
           "clientRole": true
+        },
+        {
+          "name": "seller",
+          "description": "Marketplace seller role.",
+          "clientRole": true
+        },
+        {
+          "name": "REPRESENTATIVE",
+          "description": "Is allowed to register.",
+          "clientRole": true
         }
       ],
       "did:web:fancy-marketplace.biz": [
@@ -1372,6 +1394,11 @@ keycloak:
           }
         ],
         "clientRoles": {
+          "did:web:mp-operations.org": [
+            "seller",
+            "admin",
+            "REPRESENTATIVE"
+          ],
           "did:web:fancy-marketplace.biz": [
             "seller",
             "admin",

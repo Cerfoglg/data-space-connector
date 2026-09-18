@@ -314,7 +314,23 @@
                             <additionalArguments>--name-template=trust-anchor --namespace=trust-anchor -f ${main.basedir}/k3s/trust-anchor.yaml</additionalArguments>
                         </configuration>
                     </execution>
-            
+                    <execution>
+                        <id>template-energy-insights-portal</id>
+                        <goals>
+                            <goal>init</goal>
+                            <goal>dependency-update</goal>
+                            <goal>template</goal>
+                        </goals>
+                        <phase>package</phase>
+                        <configuration>
+                            <chartDirectory>${main.basedir}/demo/mockservice</chartDirectory>
+                            <skipTemplate>false</skipTemplate>
+                            <templateGenerateName>true</templateGenerateName>
+                            <templateOutputDir>${project.build.directory}/k3s/mockservice</templateOutputDir>
+                            <additionalArguments>--name-template=energy-insights --namespace=provider --skip-tests</additionalArguments>
+                        </configuration>
+                    </execution>
+
                     <!-- Mongo operator as referenced in the DSC chart -->
                     <execution>
                         <id>template-dsc-mongo-operator</id>

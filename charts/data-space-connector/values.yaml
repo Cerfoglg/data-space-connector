@@ -1267,9 +1267,11 @@ keycloak:
     # `dsc.vcClientScopes`).
     wallets:
       # -- Master toggle. When true, the chart adds the Lissi + EUDI public
-      # OIDC clients (see `lissi.*` / `eudi.*` below). It does NOT touch
-      # `verifiableCredentials` — if you want SD-JWT VC issuance to work,
-      # declare the credentials there as well.
+      # OIDC clients (see `lissi.*` / `eudi.*` below). Each generated
+      # `verifiableCredentials` client scope is attached to both Wallet
+      # clients as an optional scope so the Wallet can request the scope
+      # advertised in issuer metadata. This flag does not define those
+      # credentials — declare them under `verifiableCredentials` as well.
       enabled: false
       # -- Global flag. When true, users in `keycloak.realm.users` that do
       # NOT already declare their own `verifiableCredentials` get an

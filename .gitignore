@@ -6,3 +6,5 @@ helm
 target
 maven-status
 .idea
+/demo/.state/
+/demo/logs/

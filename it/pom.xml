@@ -496,6 +496,10 @@
                                 <phase>test-compile</phase>
                             </execution>
                             <execution>
+                                <id>template-energy-insights-portal</id>
+                                <phase>test-compile</phase>
+                            </execution>
+                            <execution>
                                 <id>template-dsc-mongo-operator</id>
                                 <phase>test-compile</phase>
                             </execution>

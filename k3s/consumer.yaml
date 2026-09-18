@@ -140,6 +140,7 @@ keycloak:
     # `issueCredentialsToUsers` auto-populates every user with the full set of VCs
     # declared in `realm.verifiableCredentials` below.
     wallets:
+      enabled: true
       issueCredentialsToUsers: true
     attributes:
       issuerDid: "did:web:fancy-marketplace.biz"
@@ -201,6 +202,56 @@ keycloak:
               claim.name: roles
               clientId: did:web:fancy-marketplace.biz
           - name: usd-list-claim-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-status-list-claim-mapper
+      # Dedicated credential for the provider-owned local Marketplace. Keep
+      # user-sd targeted at fancy-marketplace.biz for the central Marketplace
+      # profile, where that organization operates the Marketplace.
+      marketplace-user-sd:
+        attributes:
+          format: "dc+sd-jwt"
+          verifiable_credential_type: "LegalPersonCredential"
+          credential_signing_alg: "ES256"
+          credential_build_config.token_jws_type: "dc+sd-jwt"
+          credential_build_config.sd_jwt.visible_claims: "iss,iat,nbf,exp,cnf,vct,status,roles,email"
+          sd_jwt.number_of_decoys: "5"
+          # This is the interactive Android Wallet credential. Requiring a JWT
+          # proof makes Keycloak advertise proof_types_supported and binds the
+          # issued SD-JWT to the Wallet key used during Marketplace login.
+          binding_required: "true"
+          binding_required_proof_types: "jwt"
+          cryptographic_binding_methods_supported: "jwk"
+        protocolMappers:
+          - name: context-mapper-marketplace-usd
+            protocol: oid4vc
+            protocolMapper: oid4vc-context-mapper
+            config:
+              context: https://www.w3.org/2018/credentials/v1
+          - name: email-mapper-marketplace-usd
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: email
+              userAttribute: email
+          - name: firstName-mapper-marketplace-usd
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: firstName
+              userAttribute: firstName
+          - name: lastName-mapper-marketplace-usd
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: lastName
+              userAttribute: lastName
+          - name: role-mapper-provider-marketplace-usd
+            protocol: oid4vc
+            protocolMapper: oid4vc-target-role-mapper
+            config:
+              claim.name: roles
+              clientId: did:web:mp-operations.org
+          - name: marketplace-usd-list-claim-mapper
             protocol: oid4vc
             protocolMapper: oid4vc-status-list-claim-mapper
       user-credential:

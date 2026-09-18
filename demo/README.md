@@ -1,0 +1,155 @@
+# Local laptop demo
+
+This runner deploys the repository's Minimum Viable Data Space and executes the focused, canonical Cucumber example. It demonstrates two participants and a trust anchor, credential issuance, policy and entity creation, authenticated access to provider data, and rejection of unauthenticated access. The cluster is deliberately left running after the test so it can be inspected and demonstrated.
+
+The implementation wraps the existing [`local_deployment.feature`](../it/src/test/resources/it/local_deployment.feature) and Maven profiles; it does not maintain a second deployment recipe. For the component-level explanation and manual API examples, see the [local deployment guide](../doc/deployment-integration/local-deployment/LOCAL.MD).
+
+## Requirements
+
+- macOS or Linux
+- Docker with at least 16 GiB available to its engine; more than 24 GiB is recommended
+- JDK 17 and Maven 3.6.3 or newer
+- `kubectl` 1.31 or newer
+- At least 10 GiB free disk; 20 GiB is recommended
+- Internet access for Maven artifacts, Helm, charts, generated API inputs, and container images; the first run downloads the most data
+
+`curl`, `jq`, and `openssl` are not needed by the focused Cucumber flow, but they are required by the Marketplace readiness and preparation commands. `yq` remains optional. A host Helm installation is not required: Maven downloads and uses Helm 3.17.3.
+
+The runner prefers JDK 17 even if the default `java` is newer. On macOS it discovers `/usr/libexec/java_home -v 17` and Homebrew's `openjdk@17`; on Linux it checks the conventional `/usr/lib/jvm` locations. This avoids known compilation failures with this repository's Lombok version on very new JDKs. It changes neither shell configuration nor the global `JAVA_HOME`. To choose a runtime explicitly:
+
+```bash
+DSC_DEMO_JAVA_HOME=/path/to/jdk-17 ./demo/local-demo.sh doctor
+```
+
+## Run the demonstration
+
+From the repository root:
+
+```bash
+./demo/local-demo.sh doctor
+./demo/local-demo.sh
+```
+
+`run` is the default command, so the second line is equivalent to:
+
+```bash
+./demo/local-demo.sh run
+```
+
+The preflight checks required tool versions, the exact Java Maven will use, Docker connectivity and memory, host ports `6443`, `8080`, `8443`, and `8888`, and free disk. It stops before modifying anything if a required check fails.
+
+The runner then invokes this repository-owned flow exactly:
+
+```bash
+mvn clean integration-test -Ptest,local-test \
+  -Dhelm.version=3.17.3 \
+  -Dcucumber.features=classpath:it/local_deployment.feature
+```
+
+Expect 5-10 minutes on a warm machine and longer on the first pull. Output streams to the terminal. Completed timestamped logs are stored in `demo/logs/`, outside Maven's `target` directories, so later `mvn clean` runs do not erase them. On failure the runner also writes a timestamped post-mortem with Docker state, nodes, pods, workloads, events, and pod descriptions. It does not tear the failed cluster down, preserving evidence for inspection.
+
+For the complete clean-start Marketplace walkthrough on a MacBook and Galaxy phone—including the isolated browser proxy, phone proxy, prepared Wallet, exact credentials, seller/buyer flow, recovery, and cleanup—follow the [Marketplace demo runbook](./MARKETPLACE_RUNBOOK.md). It is the canonical repeatable procedure; the sections below are command reference.
+
+## Explore the running cluster
+
+```bash
+./demo/local-demo.sh status
+```
+
+The command automatically uses `it/target/k3s.yaml` (the integration-test flow) or `target/k3s.yaml` (the documented `local` Maven flow) and prints nodes and all pods. To use `kubectl` directly after this runner:
+
+```bash
+export KUBECONFIG="$(pwd)/it/target/k3s.yaml"
+kubectl get pods --all-namespaces
+```
+
+Useful direct browser/API diagnostic endpoints are:
+
+- Marketplace UI (view-only diagnostic): `https://marketplace.127.0.0.1.nip.io/`
+- Energy Insights portal (view-only diagnostic): `https://energy-insights.127.0.0.1.nip.io/`
+- Consumer Keycloak: `https://keycloak-consumer.127.0.0.1.nip.io/`
+- Trust registry: `https://tir.127.0.0.1.nip.io/v4/issuers`
+- Provider data gateway: `https://mp-data-service.127.0.0.1.nip.io/`
+- Provider PAP (demo-only direct access): `https://pap-provider.127.0.0.1.nip.io/policy`
+- Provider Scorpio (demo-only direct access): `https://scorpio-provider.127.0.0.1.nip.io/ngsi-ld/v1/entities`
+
+The Marketplace's interactive Login flow must use the portless URL `https://marketplace.127.0.0.1.nip.io/` in a browser configured with the HTTP proxy `127.0.0.1:8888`. The Energy Insights portal likewise uses the portless `https://energy-insights.127.0.0.1.nip.io/` URL. Their verifier and callback URLs are portless, so opening a direct `:8443` endpoint can display a page but cannot complete authentication. In this local profile, **Register** is a shortcut to consumer Keycloak credential onboarding; seller onboarding uses the provider Keycloak link in the guide.
+
+Verify the server-side prerequisites, then prepare the concrete Wallet-gated Energy Insights portal:
+
+```bash
+./demo/marketplace-demo.sh check
+./demo/marketplace-demo.sh portal-prepare --reset
+```
+
+`portal-prepare --reset` deliberately replaces local Marketplace test data, publishes `M&P Energy Insights Portal Access`, creates its protected report, and proves that the purchase policy is absent. Open `https://energy-insights.127.0.0.1.nip.io/` through the browser proxy and log in with the consumer's `marketplace-user-sd` Wallet credential to show the denied page. Purchase that exact offering in the Wallet-backed Marketplace, complete its order as the provider, and then run:
+
+```bash
+./demo/marketplace-demo.sh portal-after
+```
+
+The final command waits for policy provisioning. Refresh the existing portal session to replace the denied page with the protected EnergyReport dashboard; no second credential or CLI wallet is involved. The former `api-*` command names remain compatibility aliases. The [Marketplace demo runbook](./MARKETPLACE_RUNBOOK.md) provides the exact start-to-finish sequence; the broader [Marketplace integration guide](../doc/MARKETPLACE_INTEGRATION.md) explains the components. The `seed --reset`, `test --reset`, and `prepare --reset` commands remain useful for the K8S entitlement regression examples.
+
+Before using an Android wallet against the local certificates, create the CA-aware development APK while the cluster is running:
+
+```bash
+./demo/prepare-wallet-apk.sh
+```
+
+The helper verifies the pinned upstream EUDI Wallet and patching tools, embeds only the current `cert-manager` demo CA in Android's debug trust configuration, signs the result with a stable development key, and writes `demo/.state/wallet/EUDI-wallet-FIWARE-local.apk`. It needs no Android Studio; the first run downloads about 505 MB and uses roughly 2 GiB of temporary disk space.
+
+The stock EUDI APK cannot use this cluster directly: it targets a modern Android version but does not opt into a custom or user-installed CA. Uninstall that stock APK before installing the locally prepared APK for the first time because their signatures differ. If recreating the cluster rotates its CA, rerun the helper, install the new output, and reissue both demo credentials; credentials retained from the old issuer state must not be reused. Use this debug Wallet only with the supplied demo identities and remove it after the demonstration.
+
+The certificates are generated for local development and are not trusted by the host. Accept the browser warning for this local environment or use `curl -k`, for example:
+
+```bash
+curl -ks https://tir.127.0.0.1.nip.io:8443/v4/issuers | jq .
+```
+
+The automated Java flow and the interactive Marketplace authentication flow use Squid at `localhost:8888`, which is why their URLs omit the explicit `:8443` port.
+
+## Collect diagnostics and component logs
+
+Every form saves a timestamped file under `demo/logs/` and also prints it:
+
+```bash
+# Cluster state, events, and pod descriptions
+./demo/local-demo.sh logs
+
+# Add the last 200 lines from all containers in all pods
+./demo/local-demo.sh logs --all
+
+# Add logs for all pods in one namespace
+./demo/local-demo.sh logs provider
+
+# Add logs for one pod or Kubernetes resource
+./demo/local-demo.sh logs provider deployment/provider-apisix
+```
+
+Use `status` first to discover current namespaces, pod names, and workload names.
+
+## Clean up
+
+The exact normal cleanup is:
+
+```bash
+./demo/local-demo.sh down
+```
+
+Teardown calls the k3s Maven plugin's `k3s:rm` goal using the recorded deployment profile. It does not use broad Docker cleanup commands. The image cache is preserved by default, making subsequent starts faster. To remove it together with the cluster:
+
+```bash
+./demo/local-demo.sh down --purge-cache
+```
+
+Choose `--purge-cache` while this checkout's container still exists. Once the container has been removed, the plugin's globally named cache volume cannot be attributed safely to one checkout, so the runner refuses to delete it.
+
+The Maven plugin uses the global Docker name `k3s-maven-plugin`. To protect other clones, the runner serializes create/remove operations with a per-user host lock and stores the exact container ID plus a checkout-specific marker under the ignored `demo/.state/` directory and inside the container. The identity is also tied to this checkout's filesystem object, so copying `.state` does not copy cleanup authority. It never overwrites a different checkout's marker, and `down` removes a container only when ownership matches. For an unmarked cluster created from this checkout before the runner existed, it can establish ownership only by successfully reaching the live localhost cluster with this repository's generated kubeconfig. Otherwise it refuses cleanup. A container created during a partial runner startup is recorded on exit, so it remains safely removable.
+
+## Common preflight failures
+
+- **Ports or the global k3s container occupied:** if it is an earlier run from this checkout, use `./demo/local-demo.sh down`. If another checkout owns it, use that checkout for cleanup.
+- **Docker memory:** raise Docker Desktop's or the alternate engine's VM memory allocation to at least 16 GiB, preferably 24 GiB or more.
+- **Docker unreachable:** start Docker Desktop on macOS or the Docker service on Linux.
+- **Java too new:** install JDK 17 or set `DSC_DEMO_JAVA_HOME` for this invocation. The runner will use it only for Maven.
+- **Linux networking:** if warned about `br_netfilter`, run `sudo modprobe br_netfilter` before retrying.

@@ -192,6 +192,11 @@ this template.
 {{- if $w.enabled -}}
 {{- $lissi := $w.lissi | default dict -}}
 {{- $eudi  := $w.eudi  | default dict -}}
+{{- $walletCredentialScopes := list "OperatorCredential" "LegalPersonCredential" -}}
+{{- range (include "dsc.vcClientScopes" . | fromJson).list -}}
+{{- $walletCredentialScopes = append $walletCredentialScopes (index . "name") -}}
+{{- end -}}
+{{- $walletCredentialScopes = $walletCredentialScopes | uniq -}}
 {{- $clients = list
     (dict "clientId" $lissi.clientId
           "name" $lissi.name
@@ -208,7 +213,7 @@ this template.
           "attributes" ($lissi.attributes | default dict)
           "fullScopeAllowed" true
           "defaultClientScopes" (list "web-origins" "acr" "roles" "profile" "basic" "email")
-          "optionalClientScopes" (list "OperatorCredential" "LegalPersonCredential"))
+          "optionalClientScopes" $walletCredentialScopes)
     (dict "clientId" $eudi.clientId
           "name" $eudi.name
           "description" $eudi.description
@@ -224,7 +229,7 @@ this template.
           "attributes" ($eudi.attributes | default dict)
           "fullScopeAllowed" true
           "defaultClientScopes" (list "web-origins" "acr" "roles" "profile" "basic" "email")
-          "optionalClientScopes" (list "OperatorCredential" "LegalPersonCredential")) -}}
+          "optionalClientScopes" $walletCredentialScopes) -}}
 {{- end -}}
 {{- dict "list" $clients | toPrettyJson -}}
 {{- end -}}

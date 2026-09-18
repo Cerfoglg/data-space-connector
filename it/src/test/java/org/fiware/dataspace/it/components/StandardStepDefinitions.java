@@ -2,7 +2,9 @@ package org.fiware.dataspace.it.components;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -38,12 +40,26 @@ import static org.junit.jupiter.api.Assertions.*;
 public class StandardStepDefinitions extends StepDefintions {
 
     private static final String USER_CREDENTIAL = "user-credential";
+    /**
+     * JWT-form automation fixture mirroring the LegalPersonCredential and READER claims carried by
+     * the Android Wallet's binding-required marketplace-user-sd credential. The real dc+sd-jwt
+     * FRONTEND_V2 presentation remains a manual phone acceptance test.
+     */
+    private static final String LEGAL_PERSON_CREDENTIAL = "legal-person-credential";
     private static final String OPERATOR_CREDENTIAL = "operator-credential";
     private static final String DEFAULT_SCOPE = "default";
+    private static final String LEGAL_SCOPE = "legal";
     private static final String OPERATOR_SCOPE = "operator";
     private static final String GRANT_TYPE_VP_TOKEN = "vp_token";
     private static final String RESPONSE_TYPE_DIRECT_POST = "direct_post";
     private static final String ENERGY_REPORT_ENTITY_ID = "urn:ngsi-ld:EnergyReport:fms-1";
+    private static final String MARKETPLACE_ADDRESS = "https://marketplace.127.0.0.1.nip.io";
+    private static final String ENERGY_PORTAL_ADDRESS = "https://energy-insights.127.0.0.1.nip.io";
+    private static final String ENERGY_PORTAL_PRODUCT_SPEC_NAME = "M&P Energy Insights Portal";
+    private static final String ENERGY_PORTAL_OFFERING_NAME = "M&P Energy Insights Portal Access";
+    private static final String ENERGY_PORTAL_POLICY_ID = "https://mp-operation.org/policy/common/energy-insights-portal";
+    /** Must match the case-sensitive roles.seller value exposed by the Marketplace /config endpoint. */
+    private static final String MARKETPLACE_SELLER_ROLE = "seller";
     /**
      * Entity ID for the small K8S cluster created during marketplace tests.
      */
@@ -84,6 +100,15 @@ public class StandardStepDefinitions extends StepDefintions {
      * Stores the product specification ID for the Full K8S spec.
      */
     private String productSpecFullId;
+    /**
+     * Stores the product specification ID for the Energy Insights Portal.
+     */
+    private String productSpecEnergyPortalId;
+    /**
+     * Stores the provider organization used as the Marketplace seller. The BAE cart groups items by
+     * the ProductSpecification relatedParty whose role matches the runtime seller-role configuration.
+     */
+    private String providerMarketplaceOrganizationId;
     private List<String> createdPolicies = new ArrayList<>();
     private List<String> createdEntities = new ArrayList<>();
 
@@ -207,6 +232,8 @@ public class StandardStepDefinitions extends StepDefintions {
                 "/tmf-api/productCatalogManagement/v4/productSpecification", "Standard specifications");
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/productOrderingManagement/v4/productOrder", "Standard orders");
+        cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
+                "/tmf-api/accountManagement/v4/billingAccount", "Standard billing accounts");
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/agreementManagement/v4/agreement", "Standard agreements");
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
@@ -534,6 +561,10 @@ public class StandardStepDefinitions extends StepDefintions {
         OrganizationCreateVO organizationCreateVO = new OrganizationCreateVO()
                 .organizationType("Consumer")
                 .name("Fancy Marketplace Inc.")
+                .tradingName(FancyMarketplaceEnvironment.CONSUMER_DID)
+                .externalReference(List.of(new ExternalReferenceVO()
+                        .externalReferenceType("idm_id")
+                        .name(FancyMarketplaceEnvironment.CONSUMER_DID)))
                 .partyCharacteristic(List.of(didCharacteristic));
 
         RequestBody organizationCreateBody = RequestBody.create(OBJECT_MAPPER.writeValueAsString(organizationCreateVO), okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
@@ -731,6 +762,15 @@ public class StandardStepDefinitions extends StepDefintions {
     public void issueUserCredentialToEmployee() throws Exception {
         String accessToken = FancyMarketplaceEnvironment.loginToConsumerKeycloak(TEST_USER_NAME);
         fancyMarketplaceEmployeeWallet.getCredentialFromIssuer(accessToken, FancyMarketplaceEnvironment.CONSUMER_KEYCLOAK_ADDRESS, USER_CREDENTIAL);
+    }
+
+    @When("Fancy Marketplace issues a LegalPersonCredential to its employee.")
+    public void issueLegalPersonCredentialToEmployee() throws Exception {
+        String accessToken = FancyMarketplaceEnvironment.loginToConsumerKeycloak(TEST_USER_NAME);
+        fancyMarketplaceEmployeeWallet.getCredentialFromIssuer(
+                accessToken,
+                FancyMarketplaceEnvironment.CONSUMER_KEYCLOAK_ADDRESS,
+                LEGAL_PERSON_CREDENTIAL);
     }
 
     @When("Fancy Marketplace issues an operator credential to its employee.")
@@ -1078,8 +1118,11 @@ public class StandardStepDefinitions extends StepDefintions {
     public void providerCreatesEnergyReportEntity() throws Exception {
         Map<String, Object> offerEntity = Map.of("type", "EnergyReport",
                 "id", ENERGY_REPORT_ENTITY_ID,
-                "name", Map.of("type", "Property", "value", "Standard Server"),
-                "consumption", Map.of("type", "Property", "value", "94"));
+                "name", Map.of("type", "Property", "value", "Orchestra Cities Headquarters"),
+                "consumption", Map.of("type", "Property", "value", "94"),
+                "unit", Map.of("type", "Property", "value", "kWh"),
+                "period", Map.of("type", "Property", "value", "2026-07-15"),
+                "renewableShare", Map.of("type", "Property", "value", "62"));
         RequestBody requestBody = RequestBody.create(
                 OBJECT_MAPPER.writeValueAsString(offerEntity),
                 okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
@@ -1088,7 +1131,12 @@ public class StandardStepDefinitions extends StepDefintions {
                 .post(requestBody)
                 .build();
         Response creationResponse = HTTP_CLIENT.newCall(creationRequest).execute();
-        creationResponse.body().close();
+        try {
+            assertEquals(HttpStatus.SC_CREATED, creationResponse.code(),
+                    "The EnergyReport demo fixture should have been created.");
+        } finally {
+            creationResponse.body().close();
+        }
         createdEntities.add(ENERGY_REPORT_ENTITY_ID);
     }
 
@@ -1191,6 +1239,43 @@ public class StandardStepDefinitions extends StepDefintions {
         }
     }
 
+    /**
+     * Verifies that the public portal workload is healthy through its TLS ingress.
+     */
+    @Then("The Energy Insights Portal health endpoint is ready.")
+    public void energyInsightsPortalHealthIsReady() {
+        Awaitility.await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            Request healthRequest = new Request.Builder()
+                    .get()
+                    .url(ENERGY_PORTAL_ADDRESS + "/health")
+                    .build();
+            try (Response healthResponse = HTTP_CLIENT.newCall(healthRequest).execute()) {
+                assertEquals(HttpStatus.SC_OK, healthResponse.code(),
+                        "The Energy Insights Portal health endpoint should be ready.");
+            }
+        });
+    }
+
+    /**
+     * Verifies that the public portal landing page can be opened before Wallet authentication.
+     */
+    @Then("The Energy Insights Portal landing page is reachable.")
+    public void energyInsightsPortalLandingPageIsReachable() {
+        Awaitility.await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            Request landingPageRequest = new Request.Builder()
+                    .get()
+                    .url(ENERGY_PORTAL_ADDRESS + "/")
+                    .build();
+            try (Response landingPageResponse = HTTP_CLIENT.newCall(landingPageRequest).execute()) {
+                assertEquals(HttpStatus.SC_OK, landingPageResponse.code(),
+                        "The Energy Insights Portal landing page should be returned.");
+                assertNotNull(landingPageResponse.body(), "The portal landing page should have a response body.");
+                assertTrue(landingPageResponse.body().string().contains("Energy Insights"),
+                        "The landing page should identify the Energy Insights Portal.");
+            }
+        });
+    }
+
     // --- LOCAL.MD: Marketplace and Service Buying Flow Steps ---
 
     /**
@@ -1200,8 +1285,15 @@ public class StandardStepDefinitions extends StepDefintions {
      */
     @When("The provider creates a K8S Small product specification with credentials and policy config.")
     public void createSmallProductSpec() throws Exception {
-        productSpecSmallId = createProductSpecWithPolicy("M&P K8S Small",
-                "https://mp-operation.org/policy/common/k8s-small", buildSmallPolicyRefinements());
+        productSpecSmallId = createProductSpecWithPolicy(
+                "M&P K8S Small",
+                "Managed cluster provisioning restricted to three nodes.",
+                MPOperationsEnvironment.PROVIDER_API_ADDRESS + "/ngsi-ld/v1/entities",
+                "https://mp-operation.org/policy/common/k8s-small",
+                "odrl:use",
+                "OperatorCredential",
+                "OPERATOR",
+                buildSmallPolicyRefinements());
     }
 
     /**
@@ -1211,8 +1303,33 @@ public class StandardStepDefinitions extends StepDefintions {
      */
     @When("The provider creates a K8S Full product specification with credentials and policy config.")
     public void createFullProductSpec() throws Exception {
-        productSpecFullId = createProductSpecWithPolicy("M&P K8S",
-                "https://mp-operation.org/policy/common/k8s-full", buildFullPolicyRefinements());
+        productSpecFullId = createProductSpecWithPolicy(
+                "M&P K8S",
+                "Managed cluster provisioning without the three-node plan restriction.",
+                MPOperationsEnvironment.PROVIDER_API_ADDRESS + "/ngsi-ld/v1/entities",
+                "https://mp-operation.org/policy/common/k8s-full",
+                "odrl:use",
+                "OperatorCredential",
+                "OPERATOR",
+                buildFullPolicyRefinements());
+    }
+
+    /**
+     * Creates the paid Energy Insights Portal product specification. Contract Management uses its
+     * credential and policy characteristics to authorize a consumer LegalPersonCredential carrying
+     * the READER role after the order is completed.
+     */
+    @When("The provider creates an Energy Insights Portal product specification with credentials and policy config.")
+    public void createEnergyPortalProductSpec() throws Exception {
+        productSpecEnergyPortalId = createProductSpecWithPolicy(
+                ENERGY_PORTAL_PRODUCT_SPEC_NAME,
+                "Open the Wallet-gated portal to view the provider's protected daily energy report.",
+                ENERGY_PORTAL_ADDRESS + "/",
+                ENERGY_PORTAL_POLICY_ID,
+                "odrl:read",
+                "LegalPersonCredential",
+                "READER",
+                buildEnergyReportPolicyRefinements());
     }
 
     /**
@@ -1234,23 +1351,140 @@ public class StandardStepDefinitions extends StepDefintions {
     }
 
     /**
-     * Verifies that exactly two product offerings are available at the provider's TMForum API.
+     * Creates the launched storefront offering for the Energy Insights Portal.
      */
-    @Then("Two product offerings are available at the provider TMForum API.")
-    public void twoOfferingsAvailable() throws Exception {
+    @When("The provider creates an Energy Insights Portal offering referencing the Portal specification.")
+    public void createEnergyPortalProductOffering() throws Exception {
+        assertNotNull(productSpecEnergyPortalId, "The Energy Portal product spec must be created first.");
+        createProductOffering(ENERGY_PORTAL_OFFERING_NAME, productSpecEnergyPortalId);
+    }
+
+    /**
+     * Verifies that exactly three launched product offerings are available at the provider's TMForum API.
+     * The Marketplace storefront applies this same lifecycle filter.
+     */
+    @Then("The three demo product offerings are available at the provider TMForum API.")
+    public void demoOfferingsAvailable() throws Exception {
         Request offerRequest = new Request.Builder()
                 .get()
-                .url(MPOperationsEnvironment.TMF_DIRECT_ADDRESS + "/tmf-api/productCatalogManagement/v4/productOffering")
+                .url(MPOperationsEnvironment.TMF_DIRECT_ADDRESS
+                        + "/tmf-api/productCatalogManagement/v4/productOffering?lifecycleStatus=Launched")
                 .build();
         Response offerResponse = HTTP_CLIENT.newCall(offerRequest).execute();
         try {
             assertEquals(HttpStatus.SC_OK, offerResponse.code(), "The offerings should be returned.");
+            String offeringResponseBody = offerResponse.body().string();
             List<ProductOfferingVO> offers = OBJECT_MAPPER.readValue(
-                    offerResponse.body().string(), new TypeReference<List<ProductOfferingVO>>() {
+                    offeringResponseBody, new TypeReference<List<ProductOfferingVO>>() {
                     });
-            assertEquals(2, offers.size(), "There should be exactly two product offerings (Small and Full).");
+            assertEquals(3, offers.size(), "There should be exactly three demo product offerings.");
+            Set<String> offeringNames = new HashSet<>();
+            offers.forEach(offering -> offeringNames.add(offering.getName()));
+            assertEquals(Set.of("M&P K8S Offering Small", "M&P K8S Offering", ENERGY_PORTAL_OFFERING_NAME),
+                    offeringNames, "The expected K8S and Energy Portal offerings should be launched.");
+            ProductOfferingVO portalOffering = offers.stream()
+                    .filter(offering -> ENERGY_PORTAL_OFFERING_NAME.equals(offering.getName()))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionFailedError("The Energy Portal offering should be available."));
+            assertEquals("Launched", portalOffering.getLifecycleStatus());
+            assertEquals(Boolean.TRUE, portalOffering.getIsSellable());
+            assertEquals(Boolean.FALSE, portalOffering.getIsBundle());
+            assertNotNull(portalOffering.getProductSpecification(),
+                    "The Energy Portal offering should reference its specification.");
+            assertEquals(productSpecEnergyPortalId, portalOffering.getProductSpecification().getId());
+
+            JsonNode offeringDocuments = OBJECT_MAPPER.readTree(offeringResponseBody);
+            assertTrue(offeringDocuments.isArray(), "The offering collection should be a JSON array.");
+            offeringDocuments.forEach(offeringDocument -> {
+                String offeringName = offeringDocument.path("name").asText("unnamed offering");
+                assertTrue(offeringDocument.has("productOfferingPrice"),
+                        "A free offering must retain an explicit productOfferingPrice array: " + offeringName);
+                assertTrue(offeringDocument.path("productOfferingPrice").isArray(),
+                        "productOfferingPrice must be an array: " + offeringName);
+                assertEquals(0, offeringDocument.path("productOfferingPrice").size(),
+                        "The demo offering should use the Marketplace's empty-array free-price representation: "
+                                + offeringName);
+            });
         } finally {
             offerResponse.body().close();
+        }
+    }
+
+    /**
+     * Verifies the exact storefront endpoint, credential, and ODRL policy characteristics of the
+     * Energy Insights Portal product specification.
+     */
+    @Then("The Energy Insights Portal product specification exposes the expected access characteristics.")
+    public void energyPortalSpecificationHasExpectedCharacteristics() throws Exception {
+        assertNotNull(productSpecEnergyPortalId, "The Energy Portal product spec must be created first.");
+        Request specificationRequest = new Request.Builder()
+                .get()
+                .url(MPOperationsEnvironment.TMF_DIRECT_ADDRESS
+                        + "/tmf-api/productCatalogManagement/v4/productSpecification/"
+                        + productSpecEnergyPortalId)
+                .build();
+        try (Response specificationResponse = HTTP_CLIENT.newCall(specificationRequest).execute()) {
+            assertEquals(HttpStatus.SC_OK, specificationResponse.code(),
+                    "The Energy Portal product specification should be returned.");
+            ProductSpecificationVO specification = OBJECT_MAPPER.readValue(
+                    specificationResponse.body().string(), ProductSpecificationVO.class);
+
+            assertEquals(ENERGY_PORTAL_PRODUCT_SPEC_NAME, specification.getName());
+            assertEquals("Launched", specification.getLifecycleStatus());
+            assertNotNull(specification.getRelatedParty(),
+                    "The portal specification should identify its Marketplace seller.");
+            List<RelatedPartyVO> sellers = specification.getRelatedParty().stream()
+                    .filter(relatedParty -> MARKETPLACE_SELLER_ROLE.equals(relatedParty.getRole()))
+                    .toList();
+            assertEquals(1, sellers.size(),
+                    "The portal specification should expose exactly one Marketplace seller.");
+            assertEquals(providerMarketplaceOrganizationId, sellers.get(0).getId());
+            assertEquals(URI.create(providerMarketplaceOrganizationId), sellers.get(0).getHref());
+            Request marketplaceConfigRequest = new Request.Builder()
+                    .get()
+                    .url(MARKETPLACE_ADDRESS + "/config")
+                    .build();
+            try (Response marketplaceConfigResponse = HTTP_CLIENT.newCall(marketplaceConfigRequest).execute()) {
+                assertEquals(HttpStatus.SC_OK, marketplaceConfigResponse.code(),
+                        "The Marketplace runtime configuration should be available.");
+                JsonNode marketplaceConfig = OBJECT_MAPPER.readTree(marketplaceConfigResponse.body().string());
+                assertEquals(marketplaceConfig.path("roles").path("seller").asText(), sellers.get(0).getRole(),
+                        "The product seller role must match the Marketplace runtime value exactly, including case.");
+            }
+            assertEquals(Set.of("endpointUrl", "endpointDescription", "credentialsConfig", "policyConfig"),
+                    specification.getProductSpecCharacteristic().stream()
+                            .map(ProductSpecificationCharacteristicVO::getId)
+                            .collect(java.util.stream.Collectors.toSet()),
+                    "The portal specification should expose exactly the four demo characteristics.");
+            assertEquals(ENERGY_PORTAL_ADDRESS + "/", characteristicValue(specification, "endpointUrl"));
+
+            JsonNode credentials = OBJECT_MAPPER.valueToTree(characteristicValue(specification, "credentialsConfig"));
+            assertEquals("LegalPersonCredential", credentials.path("credentialsType").asText());
+            JsonNode roleClaim = singletonObjectOrArrayElement(
+                    credentials.path("claims"), "The credential claims configuration");
+            assertEquals("roles", roleClaim.path("name").asText());
+            assertEquals("$.roles[?(@.target==\"" + MPOperationsEnvironment.PROVIDER_DID + "\")].names[*]",
+                    roleClaim.path("path").asText());
+            assertEquals(List.of("READER"), scalarOrArrayTextValues(
+                    roleClaim.path("allowedValues"), "The credential claim allowed values"));
+
+            JsonNode policy = OBJECT_MAPPER.valueToTree(characteristicValue(specification, "policyConfig"));
+            assertEquals(ENERGY_PORTAL_POLICY_ID, policy.path("@id").asText());
+            assertEquals(ENERGY_PORTAL_POLICY_ID, policy.path("odrl:uid").asText());
+            assertEquals("odrl:read", policy.path("odrl:permission").path("odrl:action").asText());
+            JsonNode targetConstraint = singletonObjectOrArrayElement(
+                    policy.path("odrl:permission").path("odrl:target").path("odrl:refinement"),
+                    "The EnergyReport target refinement");
+            assertEquals("ngsi-ld:entityType", targetConstraint.path("odrl:leftOperand").asText());
+            assertEquals("odrl:eq", targetConstraint.path("odrl:operator").asText());
+            assertEquals("EnergyReport", targetConstraint.path("odrl:rightOperand").asText());
+            JsonNode assigneeConstraints = policy.path("odrl:permission").path("odrl:assignee")
+                    .path("odrl:refinement").path("odrl:and");
+            assertTrue(assigneeConstraints.isArray(), "The assignee constraints should be an array.");
+            assertEquals(2, assigneeConstraints.size(), "The assignee should constrain both role and credential type.");
+            assertEquals("READER", assigneeConstraints.get(0).path("odrl:rightOperand").path("@value").asText());
+            assertEquals("LegalPersonCredential",
+                    assigneeConstraints.get(1).path("odrl:rightOperand").path("@value").asText());
         }
     }
 
@@ -1270,6 +1504,10 @@ public class StandardStepDefinitions extends StepDefintions {
         OrganizationCreateVO organizationCreateVO = new OrganizationCreateVO()
                 .organizationType("Consumer")
                 .name("Fancy Marketplace Inc.")
+                .tradingName(FancyMarketplaceEnvironment.CONSUMER_DID)
+                .externalReference(List.of(new ExternalReferenceVO()
+                        .externalReferenceType("idm_id")
+                        .name(FancyMarketplaceEnvironment.CONSUMER_DID)))
                 .partyCharacteristic(List.of(didCharacteristic));
 
         RequestBody organizationCreateBody = RequestBody.create(
@@ -1307,6 +1545,19 @@ public class StandardStepDefinitions extends StepDefintions {
      */
     @When("Fancy Marketplace representative buys the first available offering.")
     public void representativeBuysFirstOffering() throws Exception {
+        representativeBuysOffering(null);
+    }
+
+    /**
+     * Buys the named Energy Portal product so this scenario cannot accidentally depend on storefront
+     * ordering if another offering survives an incomplete cleanup.
+     */
+    @When("Fancy Marketplace representative buys the Energy Insights Portal offering.")
+    public void representativeBuysEnergyPortalOffering() throws Exception {
+        representativeBuysOffering(ENERGY_PORTAL_OFFERING_NAME);
+    }
+
+    private void representativeBuysOffering(String offeringName) throws Exception {
         assertNotNull(fancyMarketplaceRegistration,
                 "Fancy Marketplace must be registered before buying.");
 
@@ -1328,34 +1579,48 @@ public class StandardStepDefinitions extends StepDefintions {
         offerResponse.body().close();
         assertFalse(offers.isEmpty(), "At least one offering should be available.");
 
-        String offerId = offers.get(0).getId();
+        ProductOfferingVO selectedOffering = offeringName == null
+                ? offers.get(0)
+                : offers.stream()
+                        .filter(offering -> offeringName.equals(offering.getName()))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionFailedError(
+                                "The expected offering is not available: " + offeringName));
+        String offerId = selectedOffering.getId();
 
-        // Create product order
-        ProductOfferingRefVO productOfferingRefVO = new ProductOfferingRefVO().id(offerId);
-        ProductOrderItemVO pod = new ProductOrderItemVO()
-                .id("marketplace-order-item")
-                .action(OrderItemActionTypeVO.ADD)
-                .productOffering(productOfferingRefVO);
-        RelatedPartyVO relatedPartyVO = new RelatedPartyVO()
-                .id(fancyMarketplaceRegistration.getId());
-        ProductOrderCreateVO poc = new ProductOrderCreateVO()
-                .productOrderItem(List.of(pod))
-                .relatedParty(List.of(relatedPartyVO));
-        RequestBody pocBody = RequestBody.create(
-                OBJECT_MAPPER.writeValueAsString(poc),
-                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
-        Request pocRequest = new Request.Builder()
-                .post(pocBody)
-                .url(MPOperationsEnvironment.TM_FORUM_API_ADDRESS
-                        + "/tmf-api/productOrderingManagement/v4/productOrder")
-                .addHeader("Authorization", "Bearer " + accessToken)
-                .build();
-        Response pocResponse = HTTP_CLIENT.newCall(pocRequest).execute();
-        assertEquals(HttpStatus.SC_CREATED, pocResponse.code(),
-                "The product order should have been created.");
-        ProductOrderVO productOrderVO = OBJECT_MAPPER.readValue(
-                pocResponse.body().string(), ProductOrderVO.class);
-        pocResponse.body().close();
+        // The portal regression deliberately uses the Marketplace endpoint used by the browser.
+        // The older K8S scenarios retain their direct TMForum order fixture for compatibility.
+        ProductOrderVO productOrderVO;
+        if (ENERGY_PORTAL_OFFERING_NAME.equals(offeringName)) {
+            productOrderVO = createProductOrderThroughMarketplace(offerId, accessToken);
+        } else {
+            // Create product order
+            ProductOfferingRefVO productOfferingRefVO = new ProductOfferingRefVO().id(offerId);
+            ProductOrderItemVO pod = new ProductOrderItemVO()
+                    .id("marketplace-order-item")
+                    .action(OrderItemActionTypeVO.ADD)
+                    .productOffering(productOfferingRefVO);
+            RelatedPartyVO relatedPartyVO = new RelatedPartyVO()
+                    .id(fancyMarketplaceRegistration.getId());
+            ProductOrderCreateVO poc = new ProductOrderCreateVO()
+                    .productOrderItem(List.of(pod))
+                    .relatedParty(List.of(relatedPartyVO));
+            RequestBody pocBody = RequestBody.create(
+                    OBJECT_MAPPER.writeValueAsString(poc),
+                    okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+            Request pocRequest = new Request.Builder()
+                    .post(pocBody)
+                    .url(MPOperationsEnvironment.TM_FORUM_API_ADDRESS
+                            + "/tmf-api/productOrderingManagement/v4/productOrder")
+                    .addHeader("Authorization", "Bearer " + accessToken)
+                    .build();
+            Response pocResponse = HTTP_CLIENT.newCall(pocRequest).execute();
+            assertEquals(HttpStatus.SC_CREATED, pocResponse.code(),
+                    "The product order should have been created.");
+            productOrderVO = OBJECT_MAPPER.readValue(
+                    pocResponse.body().string(), ProductOrderVO.class);
+            pocResponse.body().close();
+        }
 
         // Complete the order
         ProductOrderUpdateVO productOrderUpdateVO = new ProductOrderUpdateVO()
@@ -1374,6 +1639,161 @@ public class StandardStepDefinitions extends StepDefintions {
         updateResponse.body().close();
         assertEquals(HttpStatus.SC_OK, updateResponse.code(),
                 "The product order should have been completed.");
+    }
+
+    /**
+     * Creates the Energy Portal order through the same Logic Proxy routes and free-price shape used
+     * by the browser checkout. This catches seed documents that TMForum accepts but Charging cannot
+     * process, such as an omitted {@code productOfferingPrice} field.
+     */
+    private ProductOrderVO createProductOrderThroughMarketplace(
+            String offerId, String marketplaceAccessToken) throws Exception {
+        Map<String, Object> postalAddress = Map.of(
+                "contactType", "PostalAddress",
+                "city", "Vienna",
+                "country", "AT",
+                "postCode", "1234",
+                "stateOrProvince", "Vienna",
+                "street1", "Demo Street 1");
+        Map<String, Object> billingAccount = new LinkedHashMap<>();
+        billingAccount.put("name", "Energy Insights integration test");
+        billingAccount.put("contact", List.of(Map.of("contactMedium", List.of(
+                Map.of("mediumType", "Email", "preferred", true,
+                        "characteristic", Map.of(
+                                "contactType", "Email",
+                                "emailAddress", "employee@consumer.org")),
+                Map.of("mediumType", "PostalAddress", "preferred", true,
+                        "characteristic", postalAddress)))));
+        billingAccount.put("relatedParty", List.of(Map.of(
+                "id", fancyMarketplaceRegistration.getId(),
+                "name", FancyMarketplaceEnvironment.CONSUMER_DID,
+                "href", fancyMarketplaceRegistration.getId(),
+                "role", MARKETPLACE_SELLER_ROLE)));
+        billingAccount.put("state", "Defined");
+
+        RequestBody billingBody = RequestBody.create(
+                OBJECT_MAPPER.writeValueAsString(billingAccount),
+                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+        Request billingRequest = new Request.Builder()
+                .post(billingBody)
+                .url(MARKETPLACE_ADDRESS + "/account/billingAccount/")
+                .addHeader("Authorization", "Bearer " + marketplaceAccessToken)
+                .addHeader("X-Organization", FancyMarketplaceEnvironment.CONSUMER_DID)
+                .build();
+
+        String billingAccountId;
+        try (Response billingResponse = HTTP_CLIENT.newCall(billingRequest).execute()) {
+            String responseBody = billingResponse.body().string();
+            assertEquals(HttpStatus.SC_CREATED, billingResponse.code(),
+                    "The Marketplace checkout billing account should be created. Response: " + responseBody);
+            billingAccountId = OBJECT_MAPPER.readTree(responseBody).path("id").asText();
+            assertFalse(billingAccountId.isBlank(), "The Marketplace billing account should have an ID.");
+        }
+
+        ObjectNode orderItem = OBJECT_MAPPER.createObjectNode();
+        orderItem.put("id", offerId);
+        orderItem.put("action", "add");
+        orderItem.set("productOffering", OBJECT_MAPPER.valueToTree(Map.of(
+                "id", offerId,
+                "href", offerId)));
+        orderItem.set("itemTotalPrice", OBJECT_MAPPER.createArrayNode());
+        ObjectNode product = OBJECT_MAPPER.createObjectNode();
+        product.set("productCharacteristic", OBJECT_MAPPER.createArrayNode());
+        orderItem.set("product", product);
+
+        ObjectNode order = OBJECT_MAPPER.createObjectNode();
+        order.set("productOrderItem", OBJECT_MAPPER.createArrayNode().add(orderItem));
+        order.set("relatedParty", OBJECT_MAPPER.valueToTree(List.of(Map.of(
+                "id", fancyMarketplaceRegistration.getId(),
+                "href", fancyMarketplaceRegistration.getId(),
+                "role", "customer"))));
+        order.put("priority", "4");
+        order.set("billingAccount", OBJECT_MAPPER.valueToTree(Map.of(
+                "id", billingAccountId,
+                "href", billingAccountId)));
+        order.put("notificationContact", "employee@consumer.org");
+
+        RequestBody orderBody = RequestBody.create(
+                OBJECT_MAPPER.writeValueAsString(order),
+                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+        Request orderRequest = new Request.Builder()
+                .post(orderBody)
+                .url(MARKETPLACE_ADDRESS + "/ordering/productOrder")
+                .addHeader("Authorization", "Bearer " + marketplaceAccessToken)
+                .addHeader("X-Organization", FancyMarketplaceEnvironment.CONSUMER_DID)
+                .build();
+        try (Response orderResponse = HTTP_CLIENT.newCall(orderRequest).execute()) {
+            String responseBody = orderResponse.body().string();
+            assertEquals(HttpStatus.SC_CREATED, orderResponse.code(),
+                    "The Marketplace Logic Proxy should accept the free portal checkout. Response: " + responseBody);
+            return OBJECT_MAPPER.readValue(responseBody, ProductOrderVO.class);
+        }
+    }
+
+    /**
+     * Proves that Wallet authentication succeeds before checkout while authorization still denies
+     * access to the protected EnergyReport resource.
+     */
+    @Then("Fancy Marketplace employee has no Energy Insights Portal access before purchase.")
+    public void employeeCannotReadEnergyReportBeforePortalPurchase() throws Exception {
+        String legalPersonToken = getAccessTokenForFancyMarketplace(
+                LEGAL_PERSON_CREDENTIAL, LEGAL_SCOPE, MPOperationsEnvironment.PROVIDER_API_ADDRESS);
+        Request entityRequest = createEnergyReportReadRequest(legalPersonToken);
+        try (Response entityResponse = HTTP_CLIENT.newCall(entityRequest).execute()) {
+            assertEquals(HttpStatus.SC_FORBIDDEN, entityResponse.code(),
+                    "An authenticated LegalPersonCredential without the purchased portal policy should receive 403.");
+        }
+    }
+
+    /**
+     * Waits for Contract Management to install the exact policy carried by the purchased portal
+     * specification. Keeping this separate from the data-access assertion makes policy propagation
+     * failures explicit in the Marketplace scenario.
+     */
+    @Then("The Energy Insights Portal purchase policy is installed at the provider PAP.")
+    public void energyPortalPurchasePolicyIsInstalled() {
+        Awaitility.await().atMost(Duration.ofSeconds(ORDER_PROPAGATION_TIMEOUT_SECONDS)).untilAsserted(() -> {
+            Request policiesRequest = new Request.Builder()
+                    .url(PROVIDER_PAP_ADDRESS + "/policy")
+                    .get()
+                    .build();
+            try (Response policiesResponse = HTTP_CLIENT.newCall(policiesRequest).execute()) {
+                assertEquals(HttpStatus.SC_OK, policiesResponse.code(),
+                        "The provider PAP should return its active policies.");
+                assertNotNull(policiesResponse.body(), "The PAP response should contain a policy list.");
+                assertTrue(policiesResponse.body().string().contains(ENERGY_PORTAL_POLICY_ID),
+                        "The completed portal order should install the exact Energy Insights policy.");
+            }
+        });
+    }
+
+    /**
+     * Waits for order fulfilment to update the provider PAP, then reads and validates the purchased
+     * EnergyReport using the same automated LegalPersonCredential fixture used before purchase.
+     */
+    @Then("Fancy Marketplace employee can read the Energy Insights Portal report after purchase.")
+    public void employeeCanReadPurchasedEnergyPortalReport() {
+        Awaitility.await().atMost(Duration.ofSeconds(ORDER_PROPAGATION_TIMEOUT_SECONDS)).untilAsserted(() -> {
+            try {
+                String accessToken = getAccessTokenForFancyMarketplace(
+                        LEGAL_PERSON_CREDENTIAL, LEGAL_SCOPE, MPOperationsEnvironment.PROVIDER_API_ADDRESS);
+                try (Response entityResponse = HTTP_CLIENT.newCall(createEnergyReportReadRequest(accessToken)).execute()) {
+                    assertEquals(HttpStatus.SC_OK, entityResponse.code(),
+                            "The purchased Energy Portal report should be returned.");
+                    Map<String, Object> report = OBJECT_MAPPER.readValue(
+                            entityResponse.body().string(), new TypeReference<Map<String, Object>>() {
+                            });
+                    assertEquals(ENERGY_REPORT_ENTITY_ID, report.get("id"));
+                    assertEquals("EnergyReport", report.get("type"));
+                    assertEquals("94", ((Map<?, ?>) report.get("consumption")).get("value"));
+                    assertEquals("kWh", ((Map<?, ?>) report.get("unit")).get("value"));
+                    assertEquals("2026-07-15", ((Map<?, ?>) report.get("period")).get("value"));
+                    assertEquals("62", ((Map<?, ?>) report.get("renewableShare")).get("value"));
+                }
+            } catch (Throwable t) {
+                throw new AssertionFailedError("Energy Portal access has not propagated yet: " + t.getMessage());
+            }
+        });
     }
 
     /**
@@ -1436,23 +1856,86 @@ public class StandardStepDefinitions extends StepDefintions {
     // --- Helper methods for marketplace flow ---
 
     /**
+     * Finds or creates the provider organization record used by BAE's Wallet profile and cart UI.
+     * The ID is generated by the TMForum API, so it must be discovered rather than hard-coded.
+     */
+    private String ensureProviderMarketplaceOrganization() throws Exception {
+        if (providerMarketplaceOrganizationId != null) {
+            return providerMarketplaceOrganizationId;
+        }
+
+        String organizationsUrl = MPOperationsEnvironment.TMF_DIRECT_ADDRESS + "/tmf-api/party/v4/organization";
+        Request listRequest = new Request.Builder()
+                .get()
+                .url(organizationsUrl + "?limit=999")
+                .build();
+        try (Response listResponse = HTTP_CLIENT.newCall(listRequest).execute()) {
+            assertEquals(HttpStatus.SC_OK, listResponse.code(),
+                    "The provider organizations should be available before seeding Marketplace products.");
+            List<OrganizationVO> organizations = OBJECT_MAPPER.readValue(
+                    listResponse.body().string(), new TypeReference<List<OrganizationVO>>() {
+                    });
+            Optional<OrganizationVO> existingOrganization = organizations.stream()
+                    .filter(organization -> MPOperationsEnvironment.PROVIDER_DID.equals(
+                            organization.getTradingName()))
+                    .findFirst();
+            if (existingOrganization.isPresent()) {
+                providerMarketplaceOrganizationId = existingOrganization.get().getId();
+                return providerMarketplaceOrganizationId;
+            }
+        }
+
+        OrganizationCreateVO providerOrganization = new OrganizationCreateVO()
+                .tradingName(MPOperationsEnvironment.PROVIDER_DID)
+                .externalReference(List.of(new ExternalReferenceVO()
+                        .externalReferenceType("idm_id")
+                        .name(MPOperationsEnvironment.PROVIDER_DID)));
+        RequestBody organizationBody = RequestBody.create(
+                OBJECT_MAPPER.writeValueAsString(providerOrganization),
+                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+        Request createRequest = new Request.Builder()
+                .post(organizationBody)
+                .url(organizationsUrl)
+                .build();
+        try (Response createResponse = HTTP_CLIENT.newCall(createRequest).execute()) {
+            assertEquals(HttpStatus.SC_CREATED, createResponse.code(),
+                    "The provider Marketplace seller organization should be created.");
+            OrganizationVO createdOrganization = OBJECT_MAPPER.readValue(
+                    createResponse.body().string(), OrganizationVO.class);
+            providerMarketplaceOrganizationId = createdOrganization.getId();
+            assertNotNull(providerMarketplaceOrganizationId,
+                    "The provider Marketplace seller organization should have an ID.");
+            return providerMarketplaceOrganizationId;
+        }
+    }
+
+    /**
      * Creates a product specification at the provider's TMForum API with both
      * credentialsConfig and policyConfig characteristics.
      *
      * @param specName          the name of the product specification
+     * @param description       the storefront description of the protected service
+     * @param endpointUrl       the public endpoint covered by the product
      * @param policyId          the ODRL policy ID (e.g., "https://mp-operation.org/policy/common/k8s-small")
+     * @param policyAction      the ODRL action granted by the product
+     * @param credentialType    the verifiable credential type required by the product
+     * @param requiredRole      the provider-targeted role required by the product
      * @param targetRefinements the ODRL target refinement constraints for the policy
      * @return the created product specification ID
      */
-    private String createProductSpecWithPolicy(String specName, String policyId,
+    private String createProductSpecWithPolicy(String specName, String description, String endpointUrl,
+                                               String policyId, String policyAction,
+                                               String credentialType, String requiredRole,
                                                List<Map<String, Object>> targetRefinements) throws Exception {
+        String sellerOrganizationId = ensureProviderMarketplaceOrganization();
+
         // Build credentials config characteristic
         Map<String, Object> credentialsValue = Map.of(
-                "credentialsType", "OperatorCredential",
+                "credentialsType", credentialType,
                 "claims", List.of(
                         Map.of("name", "roles",
                                 "path", "$.roles[?(@.target==\"" + MPOperationsEnvironment.PROVIDER_DID + "\")].names[*]",
-                                "allowedValues", List.of("OPERATOR"))));
+                                "allowedValues", List.of(requiredRole))));
 
         // Build ODRL policy for policyConfig
         Map<String, Object> odrlPolicy = new LinkedHashMap<>();
@@ -1476,20 +1959,41 @@ public class StandardStepDefinitions extends StepDefintions {
                                 Map.of("@type", "odrl:Constraint",
                                         "odrl:leftOperand", "vc:role",
                                         "odrl:operator", "odrl:hasPart",
-                                        "odrl:rightOperand", Map.of("@value", "OPERATOR", "@type", "xsd:string")),
+                                        "odrl:rightOperand", Map.of("@value", requiredRole, "@type", "xsd:string")),
                                 Map.of("@type", "odrl:Constraint",
                                         "odrl:leftOperand", "vc:type",
                                         "odrl:operator", "odrl:hasPart",
-                                        "odrl:rightOperand", Map.of("@value", "OperatorCredential", "@type", "xsd:string"))))));
-        permission.put("odrl:action", "odrl:use");
+                                        "odrl:rightOperand", Map.of("@value", credentialType, "@type", "xsd:string"))))));
+        permission.put("odrl:action", policyAction);
         odrlPolicy.put("odrl:permission", permission);
 
         ProductSpecificationCreateVO pscVo = new ProductSpecificationCreateVO()
                 .brand("M&P Operations")
                 .version("1.0.0")
-                .lifecycleStatus("ACTIVE")
+                .lifecycleStatus("Launched")
+                .description(description)
                 .name(specName)
+                .relatedParty(List.of(OBJECT_MAPPER.convertValue(Map.of(
+                        "id", sellerOrganizationId,
+                        "href", sellerOrganizationId,
+                        "role", MARKETPLACE_SELLER_ROLE), RelatedPartyVO.class)))
                 .productSpecCharacteristic(List.of(
+                        new ProductSpecificationCharacteristicVO()
+                                .id("endpointUrl")
+                                .name("Protected API endpoint")
+                                .valueType("endpointUrl")
+                                .productSpecCharacteristicValue(List.of(
+                                        new CharacteristicValueSpecificationVO()
+                                                .isDefault(true)
+                                                .value(endpointUrl))),
+                        new ProductSpecificationCharacteristicVO()
+                                .id("endpointDescription")
+                                .name("Protected API endpoint description")
+                                .valueType("endpointDescription")
+                                .productSpecCharacteristicValue(List.of(
+                                        new CharacteristicValueSpecificationVO()
+                                                .isDefault(true)
+                                                .value(description))),
                         new ProductSpecificationCharacteristicVO()
                                 .id("credentialsConfig")
                                 .name("Credentials Config")
@@ -1501,7 +2005,7 @@ public class StandardStepDefinitions extends StepDefintions {
                                                 .value(credentialsValue))),
                         new ProductSpecificationCharacteristicVO()
                                 .id("policyConfig")
-                                .name("Policy for creation of K8S clusters.")
+                                .name("Authorization policy for " + specName)
                                 .atSchemaLocation(URI.create(POLICY_CONFIG_SCHEMA))
                                 .valueType("authorizationPolicy")
                                 .productSpecCharacteristicValue(List.of(
@@ -1527,6 +2031,51 @@ public class StandardStepDefinitions extends StepDefintions {
         } finally {
             specResponse.body().close();
         }
+    }
+
+    private Object characteristicValue(ProductSpecificationVO specification, String characteristicId) {
+        ProductSpecificationCharacteristicVO characteristic = specification.getProductSpecCharacteristic().stream()
+                .filter(candidate -> characteristicId.equals(candidate.getId()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionFailedError(
+                        "The expected product characteristic is missing: " + characteristicId));
+        assertEquals(1, characteristic.getProductSpecCharacteristicValue().size(),
+                "The product characteristic should expose one default value: " + characteristicId);
+        CharacteristicValueSpecificationVO characteristicValue =
+                characteristic.getProductSpecCharacteristicValue().get(0);
+        assertEquals(Boolean.TRUE, characteristicValue.getIsDefault(),
+                "The product characteristic value should be the default: " + characteristicId);
+        return characteristicValue.getValue();
+    }
+
+    /**
+     * The TMForum API uses NGSI-LD's compact JSON representation, which unwraps singleton arrays
+     * when a product characteristic is read back. Accept both the submitted array and the compacted
+     * object while still requiring exactly one configured value.
+     */
+    private JsonNode singletonObjectOrArrayElement(JsonNode value, String description) {
+        if (value.isArray()) {
+            assertEquals(1, value.size(), description + " should contain exactly one value.");
+            return value.get(0);
+        }
+        assertTrue(value.isObject(), description + " should be an object or a singleton array.");
+        return value;
+    }
+
+    /**
+     * Applies the same singleton compaction rule to string values such as credential allowedValues.
+     */
+    private List<String> scalarOrArrayTextValues(JsonNode value, String description) {
+        if (value.isArray()) {
+            List<String> values = new ArrayList<>();
+            value.forEach(element -> {
+                assertTrue(element.isTextual(), description + " should contain only strings.");
+                values.add(element.asText());
+            });
+            return values;
+        }
+        assertTrue(value.isTextual(), description + " should be a string or an array of strings.");
+        return List.of(value.asText());
     }
 
     /**
@@ -1558,6 +2107,27 @@ public class StandardStepDefinitions extends StepDefintions {
     }
 
     /**
+     * Restricts the Energy Insights Portal product to reads of EnergyReport entities.
+     */
+    private List<Map<String, Object>> buildEnergyReportPolicyRefinements() {
+        return List.of(
+                Map.of("@type", "odrl:Constraint",
+                        "odrl:leftOperand", "ngsi-ld:entityType",
+                        "odrl:operator", "odrl:eq",
+                        "odrl:rightOperand", "EnergyReport"));
+    }
+
+    private Request createEnergyReportReadRequest(String accessToken) {
+        return new Request.Builder()
+                .get()
+                .url(MPOperationsEnvironment.PROVIDER_API_ADDRESS
+                        + "/ngsi-ld/v1/entities/" + ENERGY_REPORT_ENTITY_ID)
+                .addHeader("Authorization", "Bearer " + accessToken)
+                .addHeader("Accept", "application/json")
+                .build();
+    }
+
+    /**
      * Creates a product offering at the provider's TMForum API referencing the given specification.
      *
      * @param offeringName the name of the product offering
@@ -1565,12 +2135,23 @@ public class StandardStepDefinitions extends StepDefintions {
      */
     private void createProductOffering(String offeringName, String specId) throws Exception {
         ProductOfferingCreateVO productOfferingCreate = new ProductOfferingCreateVO()
-                .lifecycleStatus("ACTIVE")
+                .lifecycleStatus("Launched")
                 .name(offeringName)
+                .description("Purchase credential-based access to " + offeringName + ".")
+                .isBundle(false)
+                .isSellable(true)
                 .version("1.0.0")
+                .productOfferingPrice(List.of())
                 .productSpecification(new ProductSpecificationRefVO().id(specId));
+
+        // The shared test mapper omits empty collections. Charging Backend, however, distinguishes a
+        // valid free offering (`productOfferingPrice: []`) from a malformed offering with no field.
+        ObjectNode offeringPayload = OBJECT_MAPPER.valueToTree(productOfferingCreate);
+        offeringPayload.set("productOfferingPrice", OBJECT_MAPPER.createArrayNode());
+        offeringPayload.set("productOfferingTerm", OBJECT_MAPPER.valueToTree(List.of(
+                Map.of("name", "procurement", "description", "manual"))));
         RequestBody offeringBody = RequestBody.create(
-                OBJECT_MAPPER.writeValueAsString(productOfferingCreate),
+                OBJECT_MAPPER.writeValueAsString(offeringPayload),
                 okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
         Request offeringRequest = new Request.Builder()
                 .post(offeringBody)

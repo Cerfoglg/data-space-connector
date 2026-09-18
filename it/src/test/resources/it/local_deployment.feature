@@ -7,6 +7,11 @@ Feature: The local deployment should support credential issuance and authenticat
   # - Policy creation and data entity creation
   # - Authenticated data access via OID4VP token exchange
   # - Unauthenticated access rejection
+  # - Public Energy Insights Portal deployment and ingress availability
+
+  Scenario: Energy Insights Portal workload is publicly reachable.
+    Then The Energy Insights Portal health endpoint is ready.
+    And The Energy Insights Portal landing page is reachable.
 
   Scenario: Trust anchor has both participants registered.
     Given The trust anchor TIR endpoint is available.

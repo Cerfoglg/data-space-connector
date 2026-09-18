@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "energy-insights.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "energy-insights.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "energy-insights.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/source: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "energy-insights.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: portal
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - node
+            - /app/server.js
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.service.port | quote }}
+            - name: PUBLIC_BASE_URL
+              value: {{ .Values.config.publicBaseUrl | quote }}
+            - name: VERIFIER_PUBLIC_URL
+              value: {{ .Values.config.verifierPublicUrl | quote }}
+            - name: VERIFIER_TOKEN_URL
+              value: {{ .Values.config.verifierTokenUrl | quote }}
+            - name: VERIFIER_CLIENT_ID
+              value: {{ .Values.config.verifierClientId | quote }}
+            - name: VERIFIER_SCOPE
+              value: {{ .Values.config.verifierScope | quote }}
+            - name: PROTECTED_API_URL
+              value: {{ .Values.config.protectedApiUrl | quote }}
+            - name: PROTECTED_API_HOST
+              value: {{ .Values.config.protectedApiHost | quote }}
+            - name: MARKETPLACE_URL
+              value: {{ .Values.config.marketplaceUrl | quote }}
+            - name: SESSION_TTL_MS
+              value: {{ .Values.config.sessionTtlMs | quote }}
+            - name: FETCH_TIMEOUT_MS
+              value: {{ .Values.config.fetchTimeoutMs | quote }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: source
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: source
+          configMap:
+            name: {{ include "energy-insights.fullname" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

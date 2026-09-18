@@ -242,13 +242,14 @@ clients required by the wallets validated against this release:
 | [Lissi ID Wallet](https://lissi.id/) | iOS | 3.1.3 | PKCE S256 | **Production** |
 | [Lissi ID Wallet](https://lissi.id/) | Android | 3.1.1 | PKCE S256 | **Production** |
 | EUDI Reference Wallet (forked .DEV build, [app](https://github.com/vramperez/eudi-app-ios-wallet-ui) + [lib](https://github.com/vramperez/eudi-lib-ios-wallet-kit)) | iOS | — | PAR + DPoP + PKCE S256 | Development / local testing |
+| [EUDI Reference Wallet fork](https://github.com/Mortega5/eudi-app-android-wallet-ui/tree/keycloak-26.6.3) with the [local CA helper](./demo/prepare-wallet-apk.sh) | Android | 26.6.3 development build | PAR + DPoP + PKCE S256 | Development / local testing |
 
 > **Lissi** is the recommended wallet for production deployments.
 >
-> **EUDI Reference Wallet**: the upstream EUDI iOS app/lib is **not** compatible with the OID4VCI Draft 15 model that
-> Keycloak 26.6.2 ships. The forks linked above (a) implement the Draft 15 issuance flow against the current Keycloak
-> endpoints and (b) accept self-signed TLS certificates, which is what makes them usable for local k3s development.
-> Do not use them in production.
+> **EUDI Reference Wallet**: the upstream EUDI app/lib is **not** compatible with every part of the OID4VCI Draft 15
+> model that the local Keycloak ships. The development forks implement the required issuance flow. On Android, the
+> published debug APK still trusts only system CAs; run `./demo/prepare-wallet-apk.sh` against the active cluster to
+> add its current CA as a debug-only trust anchor. Do not use these development builds in production.
 
 The preset registers only the OIDC clients — credentials are still declared by the deployer under
 `keycloak.realm.verifiableCredentials`. See [release notes 10.x](./doc/release-notes/10-x.md#wallet-compatibility) for
@@ -502,6 +503,25 @@ The Quick Start Guide helps you understand how a FIWARE DSC-based Data Space wor
 
 * [Quick Start Guide](./doc/deployment-integration/local-deployment/LOCAL.MD)
 
+For a repeatable laptop demo, the repository also includes a portable runner that checks prerequisites, executes the focused local scenario, keeps timestamped logs, reports status, and performs safe cleanup:
+
+```shell
+./demo/local-demo.sh doctor
+./demo/local-demo.sh
+```
+
+See the [laptop demo runner guide](./demo/README.md) for the walkthrough and troubleshooting commands.
+
+With the cluster running, verify and prepare the interactive Marketplace example with:
+
+```shell
+./demo/marketplace-demo.sh check
+./demo/marketplace-demo.sh portal-prepare --reset
+./demo/prepare-wallet-apk.sh
+```
+
+The second command replaces local Marketplace test data and publishes a purchase-gated Energy Insights portal. Log in to `https://energy-insights.127.0.0.1.nip.io/` with the same Wallet credential used in the Marketplace: before purchase it shows an access-denied page, and after buying the offering and completing its order it reveals the protected `EnergyReport` dashboard. The third command creates the CA-aware Android development Wallet for the active cluster. Follow the [start-to-finish MacBook and Android Marketplace runbook](./demo/MARKETPLACE_RUNBOOK.md) for the isolated browser proxy, Galaxy proxy, phone installation, exact issuer accounts, purchase/portal flow, troubleshooting, and cleanup. The broader [Marketplace integration guide](./doc/MARKETPLACE_INTEGRATION.md) provides component-level detail.
+
 > **Note:** The Quick Start Guide is for **learning and development purposes only**. It deploys all the components of a data space together to show how they interact, not from the perspective of any specific role.
 
 ### Deployment by Role
@@ -512,7 +532,7 @@ For deploying the FIWARE DSC in a real environment, refer to the documentation t
   * [Consumer](./doc/deployment-integration/roles/consumer/README.md) — Retrieves data from other participants
   * [Provider](./doc/deployment-integration/roles/provider/README.md) — Offers data or services to other participants
   * [Consumer + Provider](./doc/deployment-integration/roles/consumer-provider/README.md) — Acts as both (most common scenario)
-  * [Admin](./doc/deployment-integration/roles/admin/README.md) — Operates the data space trust infrastructure
+  * [Operator](./doc/deployment-integration/roles/operator/README.md) — Operates the data space trust infrastructure
 
 ### Helm chart
 
@@ -563,10 +583,10 @@ framework based on [Cucumber](https://cucumber.io/) and [JUnit 5](https://junit.
 
 The tests can be executed via:
 ```shell
-    mvn clean integration-test -Ptest
+    mvn clean integration-test -Ptest,local-test -Dhelm.version=3.17.3
 ```
 They will spin up the [Local Data Space](./doc/deployment-integration/local-deployment/LOCAL.MD) and run
-the [test-scenarios](./it/src/test/resources/it/mvds_basic.feature) against it.
+the local [test scenarios](./it/src/test/resources/it/) against it. To run the laptop demonstration with readable logging and diagnostics, use the [demo runner](./demo/README.md).
 
 
 ## Additional documentation and resources
