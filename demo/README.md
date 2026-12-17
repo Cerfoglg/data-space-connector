@@ -107,7 +107,7 @@ The service is [`browser-wallet/`](./browser-wallet), a dependency-free Node app
 
 #### Add demo accounts
 
-A purchase belongs to the company, not to the person who made it: everybody at that company whose credential has the `READER` role can open what one of them bought. Testers who should each start at "Access denied" need a company of their own.
+A purchase belongs to the company, not to the person who made it: everybody at that company whose credential has the `READER` role can open what one of them bought, and colleagues see each other's orders in the Marketplace. Testers who should each start at "Access denied" need a company of their own.
 
 **Another person at Fancy Marketplace, in the running demo.** Open `https://keycloak-consumer.127.0.0.1.nip.io/admin/master/console/#/test-realm/users` in the proxied browser and sign in as `keycloak-admin`. This prints the password:
 
@@ -118,7 +118,7 @@ kubectl --kubeconfig it/target/k3s.yaml -n consumer get secret issuance-secret -
 1. Add a user with an email address that ends in `@consumer.org`, a first name, and a last name.
 2. Set a password on the **Credentials** tab, with **Temporary** off.
 3. On the **Role mapping** tab, assign the client roles `customer`, `REPRESENTATIVE`, and `READER` of `did:web:mp-operations.org`.
-4. On the **Verifiable credentials** tab, add `marketplace-user-sd`. Without it the password works, but the wallet reports that the account has no credential.
+4. On the **Verifiable credentials** tab, choose **Create verifiable credential** and select `marketplace-user-sd`. Without it the password works, but the wallet reports that the account has no credential.
 
 **For every new cluster.** Accounts added that way disappear with the cluster. To keep one, copy the `employee` entry under `keycloak.realm.users` in [`k3s/consumer.yaml`](../k3s/consumer.yaml) and change its username, names, email, and password. New clusters give every user listed there the credentials automatically.
 

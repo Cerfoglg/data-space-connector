@@ -410,7 +410,7 @@ check_browser_wallet_sign_in() {
       const config = createConfig(JSON.parse(readFileSync(process.env.CONFIG_FILE, "utf8")));
       for (const email of ["employee@consumer.org", "employee@provider.org"]) {
         const issuer = issuerFor(config, email);
-        const { url } = await createWallet({ config }).startSignIn(issuer, email);
+        const { url } = await createWallet({ config }).startSignIn(issuer, email, { withCredential: true });
         const response = await fetch(url, { redirect: "manual" });
         if (response.status !== 200) throw new Error(`${issuer.id}: HTTP ${response.status}`);
         if (!(await response.text()).includes(`value="${email}"`)) throw new Error(`${issuer.id}: email not filled in`);
