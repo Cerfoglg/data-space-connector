@@ -283,7 +283,7 @@ Then purchase the entitlement:
 2. Scan its fresh login QR with the Wallet.
 3. Share only the consumer-issued buyer credential; explicitly deselect the seller credential.
 4. Confirm that the Marketplace session represents the buyer, not `did:web:mp-operations.org`. If the previous seller session is still active, log out and repeat the buyer login.
-5. Find exactly `M&P Energy Insights Portal Access` and add it to the cart.
+5. Find exactly `M&P Energy Insights Portal Access`, open it, and choose **Add to cart**. A side panel lists the endpoint characteristics and says that the offer is free; confirm with **Add to cart** there.
 6. Open the cart and choose **Proceed to purchase**.
 7. Enter the demo billing address and complete checkout.
 8. Confirm that the portal order is created in the **Unchecked** state.
@@ -293,8 +293,8 @@ Then purchase the entitlement:
 
 1. Log in again using the provider-issued seller credential only.
 2. Open **Product Orders → As Provider**.
-3. Open the new order and choose **Review**.
-4. Advance it through the available provider transitions until its state is **completed**.
+3. Open the new order with the eye icon in the **Actions** column.
+4. In the order details, use the green action of the order item and confirm each step with **Yes, Confirm**: **acknowledged**, then **inProgress**, then **completed**. Reopen the order details if the next action does not appear.
 
 Order completion is the activation event: Contract Management installs the portal's LegalPersonCredential/READER ODRL read policy in the provider PAP. The consumer issuer is already trusted for `LegalPersonCredential`, which is why Wallet authentication could succeed before purchase; authorization changes only when this order completes.
 
