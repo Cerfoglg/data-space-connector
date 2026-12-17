@@ -538,9 +538,11 @@ Every free seeded offering must explicitly serialize:
 }
 ```
 
-Omitting `productOfferingPrice` lets an item enter the cart but causes Charging Backend checkout failure. The shared
-`createProductOffering(...)` helper deliberately forces these fields because the Java mapper otherwise omits empty
-collections.
+The shared `createProductOffering(...)` helper deliberately forces these fields because the Java mapper otherwise omits
+empty collections. TMForum API 2.x accepts the empty price list but does not store it, so the offering comes back
+without `productOfferingPrice`. Charging Backend before 11.10.0 fails the checkout of such an offering with HTTP 500,
+which is why `k3s/provider.yaml` pins `marketplace.bizEcosystemChargingBackend` to 11.10.0. Do not remove that pin while
+the chart's default is older, and do not assert that the stored offering still contains the empty list.
 
 When adding any seeded product, update all of the following together:
 

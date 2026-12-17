@@ -239,18 +239,33 @@ check_energy_fixture() {
   fi
 }
 
+# Reads a verifier login page and prints the decoded request_uri of its
+# "open in wallet" link, which is also the content of the QR.
+wallet_request_uri() {
+  encoded_uri=$(sed -n 's/.*href="openid4vp:\/\/[^"]*[?&;]request_uri=\([^"&]*\).*/\1/p' | sed -n '1p')
+  printf '%b' "$(printf '%s' "$encoded_uri" | sed 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+}
+
 check_verifier_request() {
   state="marketplace-check-$(date '+%s')-$$"
   nonce="marketplace-check-nonce-$$"
   qr_url="$VERIFIER_URL/api/v2/loginQR?state=$state&client_id=did%3Aweb%3Amp-operations.org&response_type=code&request_uri=https%3A%2F%2Fmarketplace.127.0.0.1.nip.io%2Fauth%2Fvc%2Frequest.jwt&scope=openid%20learcredential&nonce=$nonce"
 
-  if ! proxy_get "$qr_url" >/dev/null; then
+  if ! qr_page=$(proxy_get "$qr_url"); then
     fail "Verifier could not generate the Marketplace login QR through Squid"
     return
   fi
   ok "Verifier generated the Marketplace login QR through Squid"
 
-  request_jwt=$(proxy_get "$VERIFIER_URL/api/v1/request/$state" 2>/dev/null || true)
+  # The verifier keeps the login under a session ID of its own, not under our
+  # state. Follow the request_uri that the page hands to the wallet.
+  request_uri=$(printf '%s\n' "$qr_page" | wallet_request_uri)
+  if [ -z "$request_uri" ]; then
+    fail "Verifier login page has no openid4vp link with a request_uri for the wallet"
+    return
+  fi
+
+  request_jwt=$(proxy_get "$request_uri" 2>/dev/null || true)
   request_payload=$(decode_jwt_payload "$request_jwt" 2>/dev/null || true)
   if [ -z "$request_payload" ] || ! printf '%s\n' "$request_payload" | jq -e . >/dev/null 2>&1; then
     fail "Verifier request JWT could not be retrieved or decoded"
@@ -344,15 +359,14 @@ check_seeded_offerings() {
       and length == 3
       and all(.[]; .lifecycleStatus == "Launched")
       and all(.[];
-        (.productOfferingPrice? | type) == "array"
-        and (.productOfferingPrice | length) == 0)
+        (.productOfferingPrice // []) == [])
       and any(.[]; .name == "M&P K8S Offering")
       and any(.[]; .name == "M&P K8S Offering Small")
       and any(.[]; .name == "M&P Energy Insights Portal Access")' \
     >/dev/null 2>&1; then
     ok "Storefront lists both K8S offerings and the Energy Insights portal"
   else
-    error "The seed ran, but the storefront offerings are missing, not launched, or do not use the explicit free-price array required by checkout."
+    error "The seed ran, but the storefront offerings are missing, not launched, or are not free."
     return 1
   fi
 }

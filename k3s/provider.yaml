@@ -993,6 +993,13 @@ marketplace:
       - OPERATOR
   externalUrl: https://marketplace.127.0.0.1.nip.io
   bizEcosystemChargingBackend:
+    # TMForum API 2.x no longer stores empty lists, so a free offering comes back
+    # without "productOfferingPrice". The chart's default (11.9.1) answers the
+    # checkout of such an offering with a 500; 11.10.0 is the first release that
+    # accepts it. Drop this pin once the chart ships 11.10.0 or newer.
+    deployment:
+      image:
+        tag: 11.10.0
     extraEnvVars:
       - name: BAE_CB_CUSTOMER_BILL
         value: "http://tm-forum-api-svc:8080/tmf-api/customerBillManagement/v4"

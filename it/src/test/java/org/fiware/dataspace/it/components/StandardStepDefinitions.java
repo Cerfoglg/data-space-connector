@@ -1549,13 +1549,12 @@ public class StandardStepDefinitions extends StepDefintions {
             assertTrue(offeringDocuments.isArray(), "The offering collection should be a JSON array.");
             offeringDocuments.forEach(offeringDocument -> {
                 String offeringName = offeringDocument.path("name").asText("unnamed offering");
-                assertTrue(offeringDocument.has("productOfferingPrice"),
-                        "A free offering must retain an explicit productOfferingPrice array: " + offeringName);
-                assertTrue(offeringDocument.path("productOfferingPrice").isArray(),
-                        "productOfferingPrice must be an array: " + offeringName);
-                assertEquals(0, offeringDocument.path("productOfferingPrice").size(),
-                        "The demo offering should use the Marketplace's empty-array free-price representation: "
-                                + offeringName);
+                // TMForum API 2.x does not store empty lists, so a free offering has no price field.
+                JsonNode offeringPrice = offeringDocument.path("productOfferingPrice");
+                assertTrue(offeringPrice.isMissingNode() || offeringPrice.isArray(),
+                        "productOfferingPrice must be absent or an array: " + offeringName);
+                assertEquals(0, offeringPrice.size(),
+                        "The demo offering should be free, i.e. have no price: " + offeringName);
             });
         } finally {
             offerResponse.body().close();
@@ -1795,8 +1794,8 @@ public class StandardStepDefinitions extends StepDefintions {
 
     /**
      * Creates the Energy Portal order through the same Logic Proxy routes and free-price shape used
-     * by the browser checkout. This catches seed documents that TMForum accepts but Charging cannot
-     * process, such as an omitted {@code productOfferingPrice} field.
+     * by the browser checkout. This catches offerings that TMForum accepts but Charging cannot
+     * process, such as a free one that TMForum returns without {@code productOfferingPrice}.
      */
     private ProductOrderVO createProductOrderThroughMarketplace(
             String offerId, String marketplaceAccessToken) throws Exception {
@@ -2283,8 +2282,8 @@ public class StandardStepDefinitions extends StepDefintions {
                 .productOfferingPrice(List.of())
                 .productSpecification(new ProductSpecificationRefVO().id(specId));
 
-        // The shared test mapper omits empty collections. Charging Backend, however, distinguishes a
-        // valid free offering (`productOfferingPrice: []`) from a malformed offering with no field.
+        // The shared test mapper omits empty collections. Send the empty price list explicitly anyway:
+        // TMForum API 1.x stores it, and Charging Backend before 11.10.0 needs it at checkout.
         ObjectNode offeringPayload = OBJECT_MAPPER.valueToTree(productOfferingCreate);
         offeringPayload.set("productOfferingPrice", OBJECT_MAPPER.createArrayNode());
         offeringPayload.set("productOfferingTerm", OBJECT_MAPPER.valueToTree(List.of(
