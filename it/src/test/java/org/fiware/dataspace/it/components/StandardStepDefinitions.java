@@ -44,7 +44,7 @@ public class StandardStepDefinitions extends StepDefintions {
     /**
      * JWT-form automation fixture mirroring the LegalPersonCredential and READER claims carried by
      * the Android Wallet's binding-required marketplace-user-sd credential. The real dc+sd-jwt
-     * FRONTEND_V2 presentation remains a manual phone acceptance test.
+     * QR presentation remains a manual phone acceptance test.
      */
     private static final String LEGAL_PERSON_CREDENTIAL = "legal-person-credential";
     private static final String OPERATOR_CREDENTIAL = "operator-credential";

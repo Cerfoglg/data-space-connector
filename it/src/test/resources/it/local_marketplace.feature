@@ -75,7 +75,7 @@ Feature: The local deployment should support marketplace buying and service acce
 
   Scenario: Consumer buys the Energy Insights Portal and can view its protected report.
     # This JWT-form test credential mirrors marketplace-user-sd's LegalPersonCredential + READER
-    # claims. The Android Wallet's binding-required dc+sd-jwt FRONTEND_V2 flow is tested manually.
+    # claims. The Android Wallet's binding-required dc+sd-jwt QR flow is tested manually.
     Given M&P Operations is registered as a participant in the data space.
     And Fancy Marketplace is registered as a participant in the data space.
     And M&P Operations allows self-registration of organizations.
