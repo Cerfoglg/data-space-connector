@@ -236,7 +236,7 @@ function landingPage(authenticated, marketplaceUrl) {
       </div>
     </section>
     <section class="steps" aria-label="How access works">
-      <div class="step"><strong>1 · Present</strong><span>Scan a QR with your wallet app, or continue in the browser with a username and password.</span></div>
+      <div class="step"><strong>1 · Present</strong><span>Scan a QR with your wallet app, or continue in the browser with your email address and password.</span></div>
       <div class="step"><strong>2 · Verify</strong><span>The connector validates your credential without exposing it to this page.</span></div>
       <div class="step"><strong>3 · Authorize</strong><span>Purchased policy rights determine whether protected energy data is returned.</span></div>
     </section>`,

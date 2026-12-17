@@ -597,12 +597,17 @@ the protected backend through a second public ingress that bypasses the gateway.
 
 ### Browser wallet implementation
 
-`demo/browser-wallet/` signs people in with a Keycloak username and password instead of a wallet app (ADR 0019). It is
+`demo/browser-wallet/` signs people in with an email address and Keycloak password, without a wallet app (ADR 0019). It is
 packaged and rendered like the portal (`template-browser-wallet` in `pom.xml`); `wallet.js` holds OID4VCI/OID4VP,
 `server.js` routes and sessions, `pages.js` HTML.
 
-- Login page button -> `/login` (the page's own query) -> account choice -> Keycloak code flow with PKCE (client
-  `browser-wallet` in both realms) -> `/share` -> verifier `/api/v1/authorization` -> presentation -> app callback.
+- Login page button -> `/login` (the page's own query) -> email address, whose domain picks the Keycloak
+  (`issuers[].emailDomains`) -> Keycloak code flow with PKCE (client `browser-wallet` in both realms) -> `/share` -> verifier `/api/v1/authorization` -> presentation -> app callback.
+- The code flow runs twice: `openid` to learn who signed in, then silently with the credential's scope. Do not merge
+  them. Keycloak answers for whoever still has a session, ignoring `login_hint`, and refuses accounts without the
+  credential without naming them; either way the wrong person would be signed in or blamed.
+- An account needs the client roles and an entry on its **Verifiable credentials** tab. Only users in the realm values get
+  that entry automatically (`wallets.issueCredentialsToUsers`); see "Add demo accounts" in `demo/README.md`.
 - Open the verifier login only after the sign-in: it expires after 30 s (VCVerifier `sessionExpiry`).
 - `/api/v1/authorization` gives a same-device login only to services with `authorizationType: DEEPLINK`. The
   Marketplace's service has that type for this reason; its QR page is opened by path and ignores it.

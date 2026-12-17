@@ -92,18 +92,37 @@ The final command waits for policy provisioning. Refresh the existing portal ses
 
 ### Sign in without a wallet app
 
-Every login page of the demo has a **Continue in this browser** button below its QR code. It leads to the browser wallet, which signs the person in with a Keycloak username and password, fetches the same credential a phone would hold, and presents it. No phone, proxy on a phone, or prepared APK is needed:
+Every login page of the demo has a **Continue in this browser** button below its QR code. It leads to the browser wallet, which asks for an email address, opens the login page of that person's company, fetches the same credential a phone would hold, and presents it. No phone, proxy on a phone, or prepared APK is needed:
 
-| Role | Choose | Account |
+| Role | Company | Account |
 | --- | --- | --- |
-| Buyer | **Fancy Marketplace** | `employee@consumer.org` / `test` |
-| Seller | **M&P Operations** | `employee@provider.org` / `test` |
+| Buyer | Fancy Marketplace | `employee@consumer.org` / `test` |
+| Seller | M&P Operations | `employee@provider.org` / `test` |
 
-The wallet then shows what it is about to share; confirm with **Share and sign in**. It remembers the account for 30 minutes, so the next login needs only that click. To change between buyer and seller, choose **Use another account** there.
+The part after the `@` decides whose Keycloak asks for the password. The wallet then shows what it is about to share; confirm with **Share and sign in**. It remembers the account for 30 minutes, so the next login needs only that click. To change between buyer and seller, choose **Use another account** there.
 
-The service is [`browser-wallet/`](./browser-wallet), a dependency-free Node application packaged like the portal and deployed with it. Its [`values.yaml`](./browser-wallet/values.yaml) lists the organisations people can sign in with and the only apps it starts a login for; a new app has to be added there. Keys and credentials stay in the memory of its single replica, so a restart signs everybody out. Because they are on the server and not on a person's device, use it only with demo identities. [ADR 0019](../doc/adr/0019-browser-wallet-for-the-laptop-demo.md) records why it works this way.
+The service is [`browser-wallet/`](./browser-wallet), a dependency-free Node application packaged like the portal and deployed with it. Its [`values.yaml`](./browser-wallet/values.yaml) lists the companies people can sign in at, with their email domains, and the only apps it starts a login for; a new app has to be added there. Keys and credentials stay in the memory of its single replica, so a restart signs everybody out. Because they are on the server and not on a person's device, use it only with demo identities. [ADR 0019](../doc/adr/0019-browser-wallet-for-the-laptop-demo.md) records why it works this way.
 
-`demo/marketplace-demo.sh check` covers the button, the wallet's sign-in pages, and the login of both apps. The `helm-install` profile deploys neither the portal nor the browser wallet, so the button leads nowhere there.
+`demo/marketplace-demo.sh check` covers the button, the password pages of both companies, and the login of both apps. The `helm-install` profile deploys neither the portal nor the browser wallet, so the button leads nowhere there.
+
+#### Add demo accounts
+
+A purchase belongs to the company, not to the person who made it: everybody at that company whose credential has the `READER` role can open what one of them bought. Testers who should each start at "Access denied" need a company of their own.
+
+**Another person at Fancy Marketplace, in the running demo.** Open `https://keycloak-consumer.127.0.0.1.nip.io/admin/master/console/#/test-realm/users` in the proxied browser and sign in as `keycloak-admin`. This prints the password:
+
+```bash
+kubectl --kubeconfig it/target/k3s.yaml -n consumer get secret issuance-secret -o jsonpath='{.data.keycloak-admin}' | base64 -d
+```
+
+1. Add a user with an email address that ends in `@consumer.org`, a first name, and a last name.
+2. Set a password on the **Credentials** tab, with **Temporary** off.
+3. On the **Role mapping** tab, assign the client roles `customer`, `REPRESENTATIVE`, and `READER` of `did:web:mp-operations.org`.
+4. On the **Verifiable credentials** tab, add `marketplace-user-sd`. Without it the password works, but the wallet reports that the account has no credential.
+
+**For every new cluster.** Accounts added that way disappear with the cluster. To keep one, copy the `employee` entry under `keycloak.realm.users` in [`k3s/consumer.yaml`](../k3s/consumer.yaml) and change its username, names, email, and password. New clusters give every user listed there the credentials automatically.
+
+**Another company.** It needs its own Keycloak realm, identity (DID), and entry in the trust registries. Once those exist, add it to `config.issuers` in the wallet's [`values.yaml`](./browser-wallet/values.yaml) with its `emailDomains`; a domain can belong to one company only.
 
 ### Sign in with an Android wallet
 

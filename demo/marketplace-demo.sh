@@ -405,19 +405,21 @@ check_browser_wallet_sign_in() {
   issuers=$(kube "$kubeconfig" -n provider exec deployment/browser-wallet -- \
     node --input-type=module -e '
       import { readFileSync } from "node:fs";
-      const { createConfig } = await import("/app/server.js");
+      const { createConfig, issuerFor } = await import("/app/server.js");
       const { createWallet } = await import("/app/wallet.js");
       const config = createConfig(JSON.parse(readFileSync(process.env.CONFIG_FILE, "utf8")));
-      for (const issuer of config.issuers) {
-        const { url } = await createWallet({ config }).startSignIn(issuer);
-        const { status } = await fetch(url, { redirect: "manual" });
-        if (status !== 200) throw new Error(`${issuer.id}: HTTP ${status}`);
+      for (const email of ["employee@consumer.org", "employee@provider.org"]) {
+        const issuer = issuerFor(config, email);
+        const { url } = await createWallet({ config }).startSignIn(issuer, email);
+        const response = await fetch(url, { redirect: "manual" });
+        if (response.status !== 200) throw new Error(`${issuer.id}: HTTP ${response.status}`);
+        if (!(await response.text()).includes(`value="${email}"`)) throw new Error(`${issuer.id}: email not filled in`);
         console.log(issuer.id);
       }' 2>/dev/null | tr '\n' ' ' || true)
   if [ "$issuers" = "buyer seller " ]; then
-    ok "Browser wallet reaches the buyer and seller username and password pages"
+    ok "Browser wallet opens the buyer and seller password pages from their email addresses"
   else
-    fail "Browser wallet cannot open both sign-in pages (reached: ${issuers:-none})"
+    fail "Browser wallet cannot open both password pages (reached: ${issuers:-none})"
   fi
 }
 

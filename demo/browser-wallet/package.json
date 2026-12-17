@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Username and password sign-in for the local FIWARE Data Space Connector demo, backed by real credentials",
+  "description": "Email and password sign-in for the local FIWARE Data Space Connector demo, backed by real credentials",
   "engines": {
     "node": ">=22"
   },

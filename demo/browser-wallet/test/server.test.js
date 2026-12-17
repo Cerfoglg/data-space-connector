@@ -3,7 +3,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 
-import { createConfig, createWalletServer } from "../server.js";
+import { createConfig, createWalletServer, issuerFor } from "../server.js";
 
 const WALLET = "https://browser-wallet.example";
 const VERIFIER = "https://verifier.example";
@@ -11,6 +11,8 @@ const INTERNAL_VERIFIER = "http://verifier:3000";
 const PORTAL_CALLBACK = "https://portal.example/auth/callback";
 const MARKETPLACE_REQUEST = "https://marketplace.example/auth/vc/request.jwt";
 const MARKETPLACE_CALLBACK = "https://marketplace.example/auth/vc/callback";
+const BUYER = "employee@consumer.example";
+const SELLER = "employee@provider.example";
 const PORTAL_LOGIN = { client_id: "data-service", redirect_uri: PORTAL_CALLBACK, response_type: "code", scope: "legal", state: "app-state", nonce: "n" };
 
 const config = createConfig({
@@ -19,8 +21,8 @@ const config = createConfig({
   verifierInternalUrl: INTERNAL_VERIFIER,
   fetchTimeoutMs: 1000,
   issuers: [
-    { id: "buyer", title: "Fancy Marketplace", description: "Buyer", realmUrl: "https://consumer.example/realms/r", clientId: "browser-wallet", credential: "marketplace-user-sd" },
-    { id: "seller", title: "M&P Operations", description: "Seller", realmUrl: "https://provider.example/realms/r", clientId: "browser-wallet", credential: "user-sd" },
+    { id: "buyer", title: "Fancy Marketplace", emailDomains: ["consumer.example"], realmUrl: "https://consumer.example/realms/r", clientId: "browser-wallet", credential: "marketplace-user-sd" },
+    { id: "seller", title: "M&P Operations", emailDomains: ["provider.example"], realmUrl: "https://provider.example/realms/r", clientId: "browser-wallet", credential: "user-sd" },
   ],
   relyingParties: [
     { name: "Marketplace", homeUrl: "https://marketplace.example/", clientId: "did:web:mp", requestUri: MARKETPLACE_REQUEST, callbackUrl: MARKETPLACE_CALLBACK },
@@ -41,6 +43,8 @@ function createBackend() {
     calls: [],
     vct: "LegalPersonCredential",
     claims: ["firstName", "roles"],
+    // whoever Keycloak says signed in
+    person: BUYER,
     requestUri: `${VERIFIER}/api/v1/request/login-1`,
     appRedirect: (parameters) => `${parameters.get("redirect_uri") ?? MARKETPLACE_CALLBACK}?state=${parameters.get("state")}&code=app-code`,
   };
@@ -64,12 +68,17 @@ function createBackend() {
         credential_configurations_supported: { "marketplace-user-sd": { scope: "buyer-scope" }, "user-sd": { scope: "seller-scope" } },
       });
     }
-    if (path.endsWith("/token")) return json({ access_token: "issuer-access-token", id_token: "issuer-id-token" });
+    if (path.endsWith("/token") && backend.withoutCredential && form.get("code") === "keycloak-credential-code") {
+      return new Response(JSON.stringify({ error: "invalid_authorization_details" }), { status: 400 });
+    }
+    if (path.endsWith("/token")) {
+      return json({ access_token: "issuer-access-token", id_token: unsignedJwt({ email: backend.person }) });
+    }
     if (path.endsWith("/nonce")) return json({ c_nonce: "issuer-nonce" });
     if (path.endsWith("/credential")) {
       backend.holderKey = decode(JSON.parse(options.body).proofs.jwt[0].split(".")[0]).jwk;
       const disclosures = [["s1", "firstName", "Test"], ["s2", "lastName", "Reader"]].map(encode);
-      const payload = { vct: backend.vct, exp: 4102444800, cnf: { jwk: backend.holderKey }, email: "employee@example", roles: [{ names: ["READER"], target: "did:web:mp" }] };
+      const payload = { vct: backend.vct, exp: 4102444800, cnf: { jwk: backend.holderKey }, email: backend.person, roles: [{ names: ["READER"], target: "did:web:mp" }] };
       return json({ credentials: [{ credential: `${[unsignedJwt(payload), ...disclosures].join("~")}~` }] });
     }
     if (url.origin === INTERNAL_VERIFIER && path === "/api/v1/authorization") {
@@ -118,29 +127,38 @@ async function openBrowser(t) {
     const { location } = await browser.send(`/login?${new URLSearchParams(parameters)}`);
     return new URL(location, WALLET).searchParams.get("request");
   };
-  browser.signIn = async (request, issuer = "buyer") => {
-    const keycloak = new URL((await browser.send(`/sign-in?${new URLSearchParams({ request, issuer })}`)).location);
-    const back = await browser.send(`/callback?${new URLSearchParams({ state: keycloak.searchParams.get("state"), code: "keycloak-code" })}`);
-    return { keycloak, back };
+  // Keycloak sends the browser back twice: once the person is known, and then with the credential
+  browser.returnFrom = async (keycloak) => {
+    const code = keycloak.searchParams.get("scope") === "openid" ? "keycloak-code" : "keycloak-credential-code";
+    const back = await browser.send(`/callback?${new URLSearchParams({ state: keycloak.searchParams.get("state"), code })}`);
+    if (!back.location?.includes("/realms/r/auth?")) return back;
+    browser.credentialVisit = new URL(back.location);
+    return browser.returnFrom(browser.credentialVisit);
+  };
+  browser.signIn = async (request, email = BUYER) => {
+    const keycloak = new URL((await browser.send("/sign-in", { form: { request, email } })).location);
+    return { keycloak, back: await browser.returnFrom(keycloak) };
   };
   return browser;
 }
 
-test("a username and password sign-in ends at the app with a login code", async (t) => {
+test("an email and password sign-in ends at the app with a login code", async (t) => {
   const browser = await openBrowser(t);
   const request = await browser.startLogin();
   const firstCookie = browser.cookie;
   assert.match(browser.setCookie, /^__Host-browser_wallet=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax;/);
 
-  const choice = await browser.send(`/share?request=${request}`);
-  assert.match(choice.body, /Sign in to Portal/);
-  assert.match(choice.body, /Fancy Marketplace/);
-  assert.match(choice.body, /M&amp;P Operations/);
+  const start = await browser.send(`/share?request=${request}`);
+  assert.match(start.body, /Sign in to Portal/);
+  assert.match(start.body, /What is your email address\?/);
+  assert.doesNotMatch(start.body, /Fancy Marketplace|M&amp;P Operations/, "nobody has to pick a company");
   assert.equal(browser.backend.login, undefined, "the verifier's 30 seconds must not start before the person signed in");
 
   const { keycloak, back } = await browser.signIn(request);
   assert.equal(keycloak.origin + keycloak.pathname, "https://consumer.example/realms/r/auth");
-  assert.equal(keycloak.searchParams.get("scope"), "openid buyer-scope");
+  assert.equal(keycloak.searchParams.get("scope"), "openid");
+  assert.equal(browser.credentialVisit.searchParams.get("scope"), "openid buyer-scope");
+  assert.equal(keycloak.searchParams.get("login_hint"), BUYER);
   const tokenCall = browser.backend.calls.find(({ url }) => url.endsWith("/token"));
   assert.equal(sha256(tokenCall.form.get("code_verifier")), keycloak.searchParams.get("code_challenge"));
   assert.notEqual(browser.cookie, firstCookie, "the session id from before the sign-in must not stay valid");
@@ -148,7 +166,7 @@ test("a username and password sign-in ends at the app with a login code", async 
   const share = await browser.send(back.location);
   assert.match(share.body, /Share your credential with Portal\?/);
   assert.match(share.body, /READER at did:web:mp/);
-  assert.match(share.body, /employee@example/);
+  assert.match(share.body, /employee@consumer\.example/);
   assert.doesNotMatch(share.body, /Reader/, "the last name was not asked for");
 
   const done = await browser.send("/share", { form: { request } });
@@ -183,9 +201,10 @@ test("the presentation proves the holder key and holds only the claims asked for
 test("the Marketplace's signed login request is passed on, and the seller signs in at the provider", async (t) => {
   const browser = await openBrowser(t);
   const request = await browser.startLogin({ client_id: "did:web:mp", request_uri: MARKETPLACE_REQUEST, response_type: "code", state: "s", request_mode: "byReference" });
-  const { keycloak } = await browser.signIn(request, "seller");
+  browser.backend.person = SELLER;
+  const { keycloak } = await browser.signIn(request, SELLER);
   assert.equal(keycloak.origin, "https://provider.example");
-  assert.equal(keycloak.searchParams.get("scope"), "openid seller-scope");
+  assert.equal(browser.credentialVisit.searchParams.get("scope"), "openid seller-scope");
   await browser.send(`/share?request=${request}`);
   const done = await browser.send("/share", { form: { request } });
   assert.equal(done.location, `${MARKETPLACE_CALLBACK}?state=s&code=app-code`);
@@ -258,10 +277,64 @@ test("another account ends the Keycloak session and keeps the login open", async
   await browser.signIn(request);
   const signOut = new URL((await browser.send("/switch", { form: { request } })).location);
   assert.equal(signOut.origin + signOut.pathname, "https://consumer.example/realms/r/logout");
-  assert.equal(signOut.searchParams.get("id_token_hint"), "issuer-id-token");
+  assert.equal(decode(signOut.searchParams.get("id_token_hint").split(".")[1]).email, BUYER);
   assert.equal(signOut.searchParams.get("post_logout_redirect_uri"), `${WALLET}/signed-out`);
   const back = await browser.send(`/signed-out?state=${signOut.searchParams.get("state")}`);
-  assert.match((await browser.send(back.location)).body, /Which account do you want to use\?/);
+  assert.match((await browser.send(back.location)).body, /What is your email address\?/);
+});
+
+test("the email address alone decides whose login page opens", () => {
+  const company = (email) => issuerFor(config, email)?.id;
+  assert.equal(company("somebody.new@consumer.example"), "buyer");
+  assert.equal(company(SELLER), "seller");
+  for (const email of ["", "employee", "@consumer.example", "a@b@consumer.example", "a@sub.consumer.example", "a@consumer.example.evil", "a b@consumer.example"]) {
+    assert.equal(company(email), undefined, email);
+  }
+  const [buyer, seller] = config.issuers;
+  assert.throws(() => createConfig({ ...config, issuers: [buyer, { ...seller, emailDomains: buyer.emailDomains }] }), /consumer\.example/);
+});
+
+test("an address of no known company can be corrected", async (t) => {
+  const browser = await openBrowser(t);
+  const request = await browser.startLogin();
+  const refused = await browser.send("/sign-in", { form: { request, email: `"><b>@nowhere.example` } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /No company in this demo uses that address/);
+  assert.match(refused.body, /value="&quot;&gt;&lt;b&gt;@nowhere\.example"/);
+  assert.equal(browser.backend.calls.length, 0);
+  const { keycloak, back } = await browser.signIn(request, ` ${BUYER.toUpperCase()} `);
+  assert.equal(keycloak.searchParams.get("login_hint"), BUYER);
+  assert.equal(back.location, `/share?request=${request}`);
+});
+
+test("somebody still signed in at Keycloak is not used for another address", async (t) => {
+  const browser = await openBrowser(t);
+  const request = await browser.startLogin();
+  const colleague = "colleague@consumer.example";
+
+  const { back } = await browser.signIn(request, colleague);
+  const signOut = new URL(back.location);
+  assert.equal(signOut.pathname, "/realms/r/logout");
+  assert.equal(browser.backend.holderKey, undefined, "no credential was fetched for the wrong person");
+
+  const again = new URL((await browser.send(`/signed-out?state=${signOut.searchParams.get("state")}`)).location);
+  assert.equal(again.pathname, "/realms/r/auth");
+  assert.equal(again.searchParams.get("login_hint"), colleague);
+  browser.backend.person = colleague;
+  const { location } = await browser.returnFrom(again);
+  assert.equal(location, `/share?request=${request}`);
+  assert.match((await browser.send(location)).body, /colleague@consumer\.example/);
+});
+
+test("somebody who changes the address on Keycloak's page is taken at their word", async (t) => {
+  const browser = await openBrowser(t);
+  browser.backend.person = "colleague@consumer.example";
+  const request = await browser.startLogin();
+  const signOut = new URL((await browser.signIn(request)).back.location);
+  const again = new URL((await browser.send(`/signed-out?state=${signOut.searchParams.get("state")}`)).location);
+  const { location } = await browser.returnFrom(again);
+  assert.equal(location, `/share?request=${request}`, "the second, fresh login is not questioned");
+  assert.match((await browser.send(location)).body, /colleague@consumer\.example/);
 });
 
 test("an account without the credential asked for is told so", async (t) => {
@@ -274,6 +347,19 @@ test("an account without the credential asked for is told so", async (t) => {
   assert.match(response.body, /asks for a credential this account does not have/);
 });
 
+test("a new account that was not given the credential is told what is missing", async (t) => {
+  const browser = await openBrowser(t);
+  browser.backend.withoutCredential = true;
+  const { back } = await browser.signIn(await browser.startLogin());
+  assert.equal(back.status, 400);
+  assert.match(back.body, /this account has no credential for this demo yet/);
+  assert.equal(browser.logs.at(-1).reason, "credential_not_assigned");
+
+  // Keycloak still has that person signed in; the next one to type an address is not held up by it
+  const next = await browser.signIn(await browser.startLogin(), "colleague@consumer.example");
+  assert.match(next.back.location, /\/realms\/r\/logout\?/);
+});
+
 test("nothing secret is logged", async (t) => {
   const browser = await openBrowser(t);
   const request = await browser.startLogin();
@@ -281,7 +367,7 @@ test("nothing secret is logged", async (t) => {
   await browser.send(`/share?request=${request}`);
   await browser.send("/share", { form: { request } });
   const logged = JSON.stringify(browser.logs);
-  assert.doesNotMatch(logged, /issuer-access-token|issuer-id-token|keycloak-code|app-code|employee@example|app-state/);
+  assert.doesNotMatch(logged, /issuer-access-token|eyJ|keycloak-code|app-code|employee@|app-state/);
   assert.deepEqual(browser.logs.map(({ event }) => event), ["login_requested", "credential_received", "credential_presented"]);
 });
 

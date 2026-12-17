@@ -22,11 +22,10 @@ const styles = `
   .eyebrow { color: #72e4bf; font-size: 14px; font-weight: 700; }
   h1 { margin: 8px 0 12px; font-size: clamp(26px, 5vw, 36px); line-height: 1.12; letter-spacing: -.03em; overflow-wrap: anywhere; }
   p { margin: 0 0 14px; color: #b8c9d0; font-size: 17px; line-height: 1.6; }
-  .choices { display: grid; gap: 12px; margin-top: 24px; }
-  .choice { display: block; padding: 18px 20px; border: 1px solid #29454f; border-radius: 16px; background: #0d252d; text-decoration: none; }
-  .choice:hover { border-color: #57ddb4; }
-  .choice strong { display: block; margin-bottom: 4px; font-size: 18px; }
-  .choice span { color: #93aab3; line-height: 1.45; }
+  label { display: block; margin: 24px 0 8px; font-weight: 700; }
+  input[type="email"] { width: 100%; min-height: 52px; padding: 0 16px; border: 1px solid #5d7d88; border-radius: 12px; color: #f4f7fb; background: #0d252d; font: inherit; font-size: 17px; }
+  input[aria-invalid="true"] { border-color: #ffb4a8; }
+  .problem { margin: 10px 0 0; color: #ffb4a8; font-size: 15px; }
   dl { margin: 22px 0 0; border-top: 1px solid #203b45; }
   .claim { display: grid; grid-template-columns: 9em 1fr; gap: 12px; padding: 13px 0; border-bottom: 1px solid #203b45; }
   dt { color: #8fa7af; }
@@ -36,7 +35,7 @@ const styles = `
   .button:hover { background: #7be9c6; }
   .button.secondary { color: #eef7f8; background: #142a32; border-color: #29454f; }
   .button.secondary:hover { background: #1b3741; }
-  a:focus-visible, button:focus-visible { outline: 3px solid #f4f7fb; outline-offset: 2px; }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #f4f7fb; outline-offset: 2px; }
   form { margin: 0; }
   footer { margin-top: 32px; color: #8199a1; font-size: 13px; }
   @media (max-width: 480px) { .claim { grid-template-columns: 1fr; gap: 2px; } .actions, .actions form, .button { width: 100%; } }
@@ -71,21 +70,22 @@ function claimText(name, value) {
   return typeof value === "object" ? JSON.stringify(value) : value;
 }
 
-export function choosePage({ app, issuers, requestId }) {
+export function emailPage({ app, requestId, rejected }) {
+  const problem = rejected === undefined ? "" : "No company in this demo uses that address. Check it for typing mistakes.";
   return layout(
     "Sign in",
     `<div class="eyebrow">Sign in to ${htmlEscape(app)}</div>
-    <h1>Which account do you want to use?</h1>
-    <p>You sign in with a username and password. This wallet then collects your credential for you.</p>
-    <div class="choices">${issuers
-      .map(
-        (issuer) => `
-      <a class="choice" href="/sign-in?${htmlEscape(new URLSearchParams({ request: requestId, issuer: issuer.id }))}">
-        <strong>${htmlEscape(issuer.title)}</strong><span>${htmlEscape(issuer.description)}</span>
-      </a>`,
-      )
-      .join("")}
-    </div>`,
+    <h1>What is your email address?</h1>
+    <p>Your company's own login page then asks for your password, and this wallet collects your credential for you.</p>
+    <form method="post" action="/sign-in">
+      <input type="hidden" name="request" value="${htmlEscape(requestId)}">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required autofocus value="${htmlEscape(rejected)}"${
+        problem ? ` aria-invalid="true" aria-describedby="email-problem"` : ""
+      }>
+      ${problem ? `<p id="email-problem" class="problem" role="alert">${htmlEscape(problem)}</p>` : ""}
+      <div class="actions"><button class="button" type="submit">Continue</button></div>
+    </form>`,
   );
 }
 
@@ -108,15 +108,15 @@ export function sharePage({ app, issuer, selection, requestId }) {
   );
 }
 
-export function homePage({ issuer, apps }) {
+export function homePage({ account, apps }) {
   return layout(
     "Home",
-    `${issuer ? `<div class="eyebrow">Signed in with ${htmlEscape(issuer.title)}</div>` : ""}
-    <h1>${issuer ? "Your credential is ready to use." : "Start from the app you want to use."}</h1>
+    `${account ? `<div class="eyebrow">Signed in as ${htmlEscape(account.email ?? account.issuer.title)}</div>` : ""}
+    <h1>${account ? "Your credential is ready to use." : "Start from the app you want to use."}</h1>
     <p>Open an app, choose to sign in, and select <strong>Continue in this browser</strong> below the QR code.</p>
     <div class="actions">${apps
       .map((app) => `<a class="button secondary" href="${htmlEscape(app.homeUrl)}">${htmlEscape(app.name)}</a>`)
-      .join("")}${issuer ? `<form method="post" action="/switch"><button class="button secondary" type="submit">Sign out</button></form>` : ""}</div>`,
+      .join("")}${account ? `<form method="post" action="/switch"><button class="button secondary" type="submit">Sign out</button></form>` : ""}</div>`,
   );
 }
 

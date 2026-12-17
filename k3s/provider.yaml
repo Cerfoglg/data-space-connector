@@ -184,7 +184,7 @@ decentralizedIam:
                 cp /app/views/*.html /login-page/
                 cat > /tmp/button.html <<'HTML'
                 <div class="mb-6 space-y-3">
-                    <p class="text-sm text-gray-500 dark:text-gray-400">No wallet app? Use a username and password.</p>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">No wallet app? Use your email address and password.</p>
                     <a id="browser-wallet" href="https://browser-wallet.127.0.0.1.nip.io/login"
                         class="flex items-center justify-center w-full bg-primary text-white font-bold"
                         style="padding: 14px 24px; border-radius: 16px;">Continue in this browser</a>

@@ -37,17 +37,18 @@ config:
   verifierInternalUrl: http://verifier:3000
   sessionTtlMs: 1800000
   fetchTimeoutMs: 10000
-  # the organisations a person can sign in with, and the credential each one issues to them
+  # The organisations people can sign in at, and the credential each one issues to them. The part of
+  # an email address after the "@" decides whose Keycloak asks for the password.
   issuers:
     - id: buyer
       title: Fancy Marketplace
-      description: "The buyer. Sign in to order products and to open what you bought."
+      emailDomains: [consumer.org]
       realmUrl: https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm
       clientId: browser-wallet
       credential: marketplace-user-sd
     - id: seller
       title: M&P Operations
-      description: "The seller. Sign in to offer products and to complete orders."
+      emailDomains: [provider.org]
       realmUrl: https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm
       clientId: browser-wallet
       credential: user-sd

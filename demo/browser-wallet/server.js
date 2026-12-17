@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
-import { choosePage, homePage, problemPage, sharePage } from "./pages.js";
+import { emailPage, homePage, problemPage, sharePage } from "./pages.js";
 import { createWallet, selectForQuery, WalletError } from "./wallet.js";
 
 const SESSION_COOKIE = "__Host-browser_wallet";
@@ -17,6 +17,9 @@ const LOGIN_PARAMETERS = [
 
 export function createConfig(source) {
   const origin = (value) => new URL(value).origin;
+  const domains = source.issuers.flatMap(({ emailDomains }) => emailDomains);
+  const repeated = domains.find((domain, index) => domains.indexOf(domain) !== index);
+  if (repeated) throw new Error(`two issuers claim the email domain ${repeated}`);
   return Object.freeze({
     ...source,
     port: source.port ?? 3000,
@@ -84,6 +87,12 @@ function defaultLogger(event, details = {}) {
   console.log(JSON.stringify({ time: new Date().toISOString(), event, ...details }));
 }
 
+/** The organisation whose Keycloak knows this email address, judged by the part after the "@". */
+export function issuerFor(config, email) {
+  const [, domain] = /^[^\s@]+@([^\s@]+)$/.exec(email) ?? [];
+  return config.issuers.find(({ emailDomains }) => emailDomains.includes(domain));
+}
+
 export function createWalletServer({
   config,
   fetchImpl = globalThis.fetch,
@@ -145,6 +154,12 @@ export function createWalletServer({
     return session.account;
   }
 
+  async function sendToKeycloak(response, session, { requestId, issuer, email, withCredential = false, freshLogin = false }) {
+    const signIn = await wallet.startSignIn(issuer, email, { withCredential });
+    remember(session.signIns, signIn.state, { requestId, issuer, email, withCredential, freshLogin, codeVerifier: signIn.codeVerifier });
+    redirect(response, signIn.url);
+  }
+
   async function openSelection(pending, account) {
     const login = await wallet.openLogin(pending.app, pending.parameters);
     const selection = selectForQuery(account.credential, login.dcqlQuery);
@@ -161,7 +176,7 @@ export function createWalletServer({
     },
 
     "GET /": async ({ response, session }) => {
-      sendHtml(response, 200, homePage({ issuer: session && currentAccount(session)?.issuer, apps }));
+      sendHtml(response, 200, homePage({ account: session && currentAccount(session), apps }));
     },
 
     // the button on the verifier's login page leads here, with that page's own parameters
@@ -185,7 +200,7 @@ export function createWalletServer({
       const pending = pendingRequest(session, requestId);
       const account = currentAccount(session);
       if (!account) {
-        sendHtml(response, 200, choosePage({ app: pending.app.name, issuers: config.issuers, requestId }));
+        sendHtml(response, 200, emailPage({ app: pending.app.name, requestId }));
         return;
       }
       const { selection } = await openSelection(pending, account);
@@ -193,14 +208,16 @@ export function createWalletServer({
       sendHtml(response, 200, sharePage({ app: pending.app.name, issuer: account.issuer, selection, requestId }));
     },
 
-    "GET /sign-in": async ({ response, url, session }) => {
-      const requestId = url.searchParams.get("request");
-      pendingRequest(session, requestId);
-      const issuer = config.issuers.find(({ id }) => id === url.searchParams.get("issuer"));
-      if (!issuer) throw new WalletError("issuer_unknown", "This wallet does not know that kind of account.");
-      const signIn = await wallet.startSignIn(issuer);
-      remember(session.signIns, signIn.state, { issuer, requestId, codeVerifier: signIn.codeVerifier });
-      redirect(response, signIn.url);
+    "POST /sign-in": async ({ response, form, session }) => {
+      const requestId = form.get("request");
+      const pending = pendingRequest(session, requestId);
+      const email = (form.get("email") ?? "").trim().toLowerCase();
+      const issuer = issuerFor(config, email);
+      if (!issuer) {
+        sendHtml(response, 400, emailPage({ app: pending.app.name, requestId, rejected: email }));
+        return;
+      }
+      await sendToKeycloak(response, session, { requestId, issuer, email });
     },
 
     "GET /callback": async ({ response, url, session }) => {
@@ -210,10 +227,26 @@ export function createWalletServer({
         throw new WalletError("callback_invalid", "The sign-in was cancelled or took too long. Start it again from the app you want to use.");
       }
       session.signIns.delete(url.searchParams.get("state"));
-      session.account = { issuer: signIn.issuer, ...(await wallet.receiveCredential(signIn.issuer, code, signIn.codeVerifier)) };
+      const { issuer, email, requestId } = signIn;
+      const pending = pendingRequest(session, requestId);
+      const person = await wallet.finishSignIn(issuer, code, signIn.codeVerifier);
+      // While somebody is signed in at Keycloak, it answers for them without asking, whatever address
+      // was typed here. That session is ended, and the person who typed is asked for their password.
+      // Whoever comes back from that fresh login is meant: the address can be changed on Keycloak's page.
+      if (person.email !== email && !signIn.freshLogin) {
+        pending.signInAs = { issuer, email };
+        logger("other_account_signed_out", { issuer: issuer.id });
+        redirect(response, await wallet.signOutUrl(issuer, person.tokens.id_token, requestId));
+        return;
+      }
+      if (!signIn.withCredential) {
+        await sendToKeycloak(response, session, { requestId, issuer, email: person.email, withCredential: true });
+        return;
+      }
+      session.account = { issuer, email: person.email, ...(await wallet.receiveCredential(issuer, person.tokens)) };
       sessions.rename(session, opaque());
-      logger("credential_received", { issuer: signIn.issuer.id });
-      redirect(response, sharePath(signIn.requestId), { "Set-Cookie": cookie(session.id) });
+      logger("credential_received", { issuer: issuer.id });
+      redirect(response, sharePath(requestId), { "Set-Cookie": cookie(session.id) });
     },
 
     "POST /share": async ({ response, form, session }) => {
@@ -251,7 +284,14 @@ export function createWalletServer({
     // Keycloak returns here once its own session has ended
     "GET /signed-out": async ({ response, url, session }) => {
       const requestId = url.searchParams.get("state");
-      redirect(response, session?.requests.has(requestId) ? sharePath(requestId) : "/");
+      const pending = session?.requests.get(requestId);
+      if (pending?.signInAs) {
+        const { issuer, email } = pending.signInAs;
+        pending.signInAs = undefined;
+        await sendToKeycloak(response, session, { requestId, issuer, email, freshLogin: true });
+        return;
+      }
+      redirect(response, pending ? sharePath(requestId) : "/");
     },
   };
 

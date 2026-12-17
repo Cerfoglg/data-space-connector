@@ -88,6 +88,11 @@ export function createWallet({ config, fetchImpl = globalThis.fetch, now = Date.
       throw new WalletError(`${what}_unreachable`, "A service this sign-in needs did not answer. Try again in a moment.", { cause });
     }
     if (response.status !== expected) {
+      const { error } = await response.json().catch(() => ({}));
+      // Keycloak's answer for an account whose "Verifiable credentials" tab lacks the credential
+      if (error === "invalid_authorization_details") {
+        throw new WalletError("credential_not_assigned", "Your password is right, but this account has no credential for this demo yet. Ask the person who created the account to add it.");
+      }
       throw new WalletError(`${what}_http_${response.status}`, "A service this sign-in needs refused the request. Start again from the page you came from.");
     }
     return response;
@@ -110,8 +115,12 @@ export function createWallet({ config, fetchImpl = globalThis.fetch, now = Date.
   }
 
   return {
-    /** Where to send the browser for the username and password, and what to keep until it is back. */
-    async startSignIn(issuer) {
+    /**
+     * Where to send the browser, and what to keep until it is back. Keycloak refuses the whole sign-in
+     * of an account without the credential and does not say whose account that was, so the credential is
+     * only asked for once the person is known. They notice nothing of that second visit.
+     */
+    async startSignIn(issuer, email, { withCredential = false } = {}) {
       const { oidc, scope } = await issuerMetadata(issuer);
       const state = opaque();
       const codeVerifier = opaque();
@@ -120,17 +129,18 @@ export function createWallet({ config, fetchImpl = globalThis.fetch, now = Date.
         client_id: issuer.clientId,
         response_type: "code",
         redirect_uri: `${config.publicBaseUrl}/callback`,
-        scope: `openid ${scope}`,
+        scope: withCredential ? `openid ${scope}` : "openid",
         state,
         code_challenge: sha256(codeVerifier),
         code_challenge_method: "S256",
+        login_hint: email,
       });
       return { url: url.toString(), state, codeVerifier };
     },
 
-    /** Trades the sign-in for a credential bound to a key that only this wallet session has. */
-    async receiveCredential(issuer, code, codeVerifier) {
-      const { oidc, credentials } = await issuerMetadata(issuer);
+    /** Redeems the code Keycloak sent the browser back with, and tells who it signed in. */
+    async finishSignIn(issuer, code, codeVerifier) {
+      const { oidc } = await issuerMetadata(issuer);
       const tokens = await callJson("issuer_token", oidc.token_endpoint, {
         method: "POST",
         body: new URLSearchParams({
@@ -141,7 +151,12 @@ export function createWallet({ config, fetchImpl = globalThis.fetch, now = Date.
           code_verifier: codeVerifier,
         }),
       });
+      return { tokens, email: decodeJwtPayload(tokens.id_token).email?.toLowerCase() };
+    },
 
+    /** Trades the sign-in for a credential bound to a key that only this wallet session has. */
+    async receiveCredential(issuer, tokens) {
+      const { credentials } = await issuerMetadata(issuer);
       const { c_nonce: nonce } = await callJson("credential_nonce", credentials.nonce_endpoint, { method: "POST" });
       const key = createHolderKey();
       const proof = signJwt(
@@ -172,7 +187,7 @@ export function createWallet({ config, fetchImpl = globalThis.fetch, now = Date.
       };
     },
 
-    /** Ends the Keycloak session too, so that the next sign-in asks for a username again. */
+    /** Ends the Keycloak session too, so that the next sign-in asks for a password again. */
     async signOutUrl(issuer, idToken, state) {
       const { oidc } = await issuerMetadata(issuer);
       const url = new URL(oidc.end_session_endpoint);

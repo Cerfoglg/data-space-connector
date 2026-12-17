@@ -2,7 +2,7 @@
 
 This is the canonical start-to-finish procedure for recreating the local FIWARE Data Space Connector demonstration, issuing the two Marketplace credentials to an Android EUDI Wallet, buying access to the Energy Insights portal, and proving that its dashboard becomes visible only after provider fulfilment. Run every shell command from the repository root.
 
-**No Android phone?** Skip sections 4, 6, 7, 8, and 10. Wherever a step says to scan a QR and share a credential, [continue in the browser](#continue-in-the-browser-instead-of-scanning) with a username and password instead.
+**No Android phone?** Skip sections 4, 6, 7, 8, and 10. Wherever a step says to scan a QR and share a credential, [continue in the browser](#continue-in-the-browser-instead-of-scanning) with an email address and password instead.
 
 The environment and identities in this guide are for local development only. Do not use the prepared Wallet APK, test accounts, proxy, or credentials for production or personal identity data.
 
@@ -189,8 +189,8 @@ The browser may show certificate warnings for the local Marketplace, provider/co
 
 The Marketplace and the portal show the same login page. Below its QR code, choose **Continue in this browser**, then:
 
-1. Choose the account. For every buyer step choose **Fancy Marketplace**, for every seller step **M&P Operations**.
-2. Sign in on the Keycloak page: the buyer is `employee@consumer.org` / `test`, the seller `employee@provider.org` / `test`. There is no hurry; the timer on the QR page does not apply here.
+1. Enter the email address: `employee@consumer.org` for every buyer step, `employee@provider.org` for every seller step. It decides which company's login page opens.
+2. Enter the password `test` there. There is no hurry; the timer on the QR page does not apply here.
 3. Check what is shared and choose **Share and sign in**. The wallet fetched the same credential a phone would hold, so policies, denial, and purchase behave the same.
 
 The wallet remembers the account for 30 minutes. When a step changes from buyer to seller or back, log out of the Marketplace and choose **Use another account** on the share page.
@@ -346,6 +346,8 @@ Always start with:
 | `Oops, something went wrong` after successful Keycloak login | Check the full issuer/account/credential combination, sign out any cached wrong identity, and generate a fresh QR. Run `marketplace-demo.sh check`; it validates both Wallet scopes and JWK/ES256 proof metadata. A cluster created from older configuration must be recreated. |
 | QR scan fails or times out | Issuer, Marketplace, and portal QRs are short-lived. Reload the issuer page or restart Login/Sign in and scan only the newly generated QR. |
 | Browser wallet says the sign-in is no longer open | Its pod restarted, 30 minutes passed, or Back was used after a finished login. Start again with Login/Sign in in the app. |
+| Browser wallet says no company uses that address | The part after the `@` is mistyped, or the company is missing from `config.issuers` in `demo/browser-wallet/values.yaml`. |
+| Browser wallet says the account has no credential | The account was created without it. Add `marketplace-user-sd` for a buyer or `user-sd` for a seller, as described under [Add demo accounts](./README.md#add-demo-accounts). |
 | Browser wallet signs in as the wrong role | It still holds the previous account. Choose **Use another account** on its share page. If the app is already open as the wrong role, log out there first. |
 | Phone cannot reach Keycloak or the verifier | The phone proxy host must be the Mac LAN IP, never `127.0.0.1`. Check same-Wi-Fi connectivity, client isolation, VPN, mobile-data fallback, and the Mac firewall on TCP `8888`. |
 | Portal callback does not finish | Use the portless `https://energy-insights.127.0.0.1.nip.io/` URL through Squid. A tab opened directly on `:8443` cannot complete the configured portless callback. Start `/login` again rather than reusing the previous QR. |
