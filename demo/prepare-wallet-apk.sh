@@ -14,6 +14,8 @@ OUTPUT_APK="$STATE_DIR/EUDI-wallet-FIWARE-local.apk"
 OUTPUT_CA="$STATE_DIR/fiware-demo-ca.crt"
 IT_KUBECONFIG="$REPO_ROOT/it/target/k3s.yaml"
 LOCAL_KUBECONFIG="$REPO_ROOT/target/k3s.yaml"
+# k3s/operators.yaml creates the demo CA next to cert-manager, in this namespace.
+CA_NAMESPACE="operators"
 
 WALLET_VERSION="26.6.3"
 WALLET_URL="https://github.com/Mortega5/eudi-app-android-wallet-ui/releases/download/keycloak-26.6.3/EUDI-wallet-debug-26.6.3.apk"
@@ -180,9 +182,9 @@ build_wallet() {
 
   info "Reading the public CA from the running cluster ..."
   if ! kubectl --kubeconfig "$kubeconfig" --request-timeout=20s \
-    -n cert-manager get secret ca-secret \
+    -n "$CA_NAMESPACE" get secret ca-secret \
     -o 'jsonpath={.data.tls\.crt}' 2>/dev/null | base64 -d >"$ca_file"; then
-    error "Could not extract cert-manager/ca-secret from the local cluster."
+    error "Could not extract $CA_NAMESPACE/ca-secret from the local cluster."
     return 1
   fi
   if ! openssl x509 -in "$ca_file" -noout -checkend 0 >/dev/null 2>&1; then

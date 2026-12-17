@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.math.BigInteger;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,7 +49,7 @@ public class IdentityHubHelper {
     /**
      * The IdentityHub management API path for participant operations.
      */
-    private static final String PARTICIPANTS_API_PATH = "/api/identity/v1alpha/participants";
+    private static final String PARTICIPANTS_API_PATH = "/api/identity/v1beta/participants";
 
     /**
      * The Vault KV secret engine path prefix for key storage.
@@ -74,6 +75,11 @@ public class IdentityHubHelper {
      * JSON media type constant for HTTP requests.
      */
     private static final MediaType JSON = MediaType.parse("application/json");
+
+    /**
+     * Status the IdentityHub answers with when a credential of that id is already stored.
+     */
+    private static final int HTTP_CONFLICT = 409;
 
     private static final OkHttpClient HTTP_CLIENT = OK_HTTP_CLIENT;
 
@@ -122,7 +128,7 @@ public class IdentityHubHelper {
      * <p>
      * Equivalent to the curl command:
      * <pre>
-     * curl -X POST 'http://identityhub-management-{instance}.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants' \
+     * curl -X POST 'http://identityhub-management-{instance}.127.0.0.1.nip.io:8080/api/identity/v1beta/participants' \
      *   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
      *   --header 'Content-Type: application/json' \
      *   --data '...'
@@ -153,10 +159,10 @@ public class IdentityHubHelper {
     /**
      * Inserts a verifiable credential into the IdentityHub for a given participant.
      * <p>
-     * The participant ID is Base64url-encoded and used as a path segment.
+     * The participant ID is URL-encoded and used as a path segment.
      * Equivalent to the curl command:
      * <pre>
-     * curl -X POST 'http://identityhub-management-{instance}.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants/{base64url-pid}/credentials' \
+     * curl -X POST 'http://identityhub-management-{instance}.127.0.0.1.nip.io:8080/api/identity/v1beta/participants/{url-encoded-pid}/credentials' \
      *   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
      *   --data '{"id":"...","participantContextId":"...","verifiableCredentialContainer":{...}}'
      * </pre>
@@ -170,7 +176,7 @@ public class IdentityHubHelper {
      */
     public static void insertCredential(String identityHubManagementAddress, String participantId,
                                         String credentialId, String rawVc, String credentialContent) throws Exception {
-        String base64ParticipantId = base64UrlEncode(participantId);
+        String encodedParticipantId = encodeParticipantId(participantId);
 
         ObjectNode container = OBJECT_MAPPER.createObjectNode();
         container.put("rawVc", rawVc);
@@ -182,22 +188,73 @@ public class IdentityHubHelper {
         payload.put("participantContextId", participantId);
         payload.set("verifiableCredentialContainer", container);
 
-        RequestBody body = RequestBody.create(OBJECT_MAPPER.writeValueAsString(payload), JSON);
-        String url = identityHubManagementAddress + PARTICIPANTS_API_PATH + "/" + base64ParticipantId + "/credentials";
+        String payloadJson = OBJECT_MAPPER.writeValueAsString(payload);
+        String url = identityHubManagementAddress + PARTICIPANTS_API_PATH + "/" + encodedParticipantId + "/credentials";
+
+        String failure = postCredential(url, payloadJson);
+        // The chart provisions the same credential id through the credential-sync sidecar
+        // (identityhub.credentialSync, enabled in k3s/dsp-*.yaml), so a copy may already be stored
+        // by the time the test inserts its own. Replace it, exactly as the sidecar's
+        // charts/data-space-connector/scripts/sync-credential.sh does on a 409.
+        if (failure == null) {
+            log.debug("Successfully inserted credential '{}' for participant '{}' at {}",
+                    credentialId, participantId, identityHubManagementAddress);
+            return;
+        }
+        if (failure.startsWith(String.valueOf(HTTP_CONFLICT))) {
+            log.debug("Credential '{}' already stored for '{}' - replacing it.", credentialId, participantId);
+            deleteCredential(url, credentialId);
+            failure = postCredential(url, payloadJson);
+        }
+        assertTrue(failure == null,
+                String.format("Credential insertion should succeed. Got %s", failure));
+        log.debug("Successfully inserted credential '{}' for participant '{}' at {}",
+                credentialId, participantId, identityHubManagementAddress);
+    }
+
+    /**
+     * Posts a credential to the IdentityHub credentials endpoint.
+     *
+     * @param url         the participant's credentials endpoint
+     * @param payloadJson the credential payload
+     * @return {@code null} on success, otherwise "{@code <status>: <body>}" for the assertion message
+     * @throws Exception if the HTTP request fails
+     */
+    private static String postCredential(String url, String payloadJson) throws Exception {
         Request request = new Request.Builder()
                 .url(url)
-                .post(body)
+                .post(RequestBody.create(payloadJson, JSON))
                 .header("Accept", "*/*")
                 .header("x-api-key", IDENTITY_HUB_API_KEY)
                 .header("Content-Type", "application/json")
                 .build();
+        try (Response response = HTTP_CLIENT.newCall(request).execute()) {
+            if (response.isSuccessful()) {
+                return null;
+            }
+            return String.format("%d: %s", response.code(),
+                    response.body() != null ? response.body().string() : "no body");
+        }
+    }
 
+    /**
+     * Removes a stored credential, so that it can be inserted again.
+     *
+     * @param url          the participant's credentials endpoint
+     * @param credentialId the credential identifier to delete
+     * @throws Exception if the HTTP request fails or returns a non-success status
+     */
+    private static void deleteCredential(String url, String credentialId) throws Exception {
+        Request request = new Request.Builder()
+                .url(url + "/" + credentialId)
+                .delete()
+                .header("Accept", "*/*")
+                .header("x-api-key", IDENTITY_HUB_API_KEY)
+                .build();
         try (Response response = HTTP_CLIENT.newCall(request).execute()) {
             assertTrue(response.isSuccessful(),
-                    String.format("Credential insertion should succeed. Got status %d: %s",
+                    String.format("Deleting the stored credential should succeed. Got status %d: %s",
                             response.code(), response.body() != null ? response.body().string() : "no body"));
-            log.debug("Successfully inserted credential '{}' for participant '{}' at {}",
-                    credentialId, participantId, identityHubManagementAddress);
         }
     }
 
@@ -278,7 +335,7 @@ public class IdentityHubHelper {
     /**
      * Builds the participant creation JSON payload for the IdentityHub management API.
      * <p>
-     * This is the Java equivalent of {@code doc/scripts/get-participant-create.sh}.
+     * This is the Java equivalent of the payload built by {@code charts/data-space-connector/scripts/register.sh}.
      * Creates a JSON structure with the participant's identity, public key, and service endpoints.
      *
      * @param jwk                the full JWK (including private key {@code d}) as a JSON string
@@ -295,17 +352,13 @@ public class IdentityHubHelper {
         publicJwk.remove("d");
         publicJwk.put("kid", did + "#" + keyAlias);
 
-        String base64ParticipantId = base64UrlEncode(did);
+        String encodedParticipantId = encodeParticipantId(did);
 
         // Build the credential service endpoint URL
-        String credentialServiceUrl = identityHubAddress + "/api/credentials/v1/participants/" + base64ParticipantId;
+        String credentialServiceUrl = identityHubAddress + "/api/credentials/v1/participants/" + encodedParticipantId;
 
         // Build the participant payload
         ObjectNode payload = OBJECT_MAPPER.createObjectNode();
-
-        ArrayNode roles = OBJECT_MAPPER.createArrayNode();
-        roles.add("admin");
-        payload.set("role", roles);
 
         ArrayNode serviceEndpoints = OBJECT_MAPPER.createArrayNode();
         ObjectNode credentialService = OBJECT_MAPPER.createObjectNode();
@@ -316,7 +369,7 @@ public class IdentityHubHelper {
         payload.set("serviceEndpoints", serviceEndpoints);
 
         payload.put("active", true);
-        payload.put("participantId", did);
+        payload.put("participantContextId", did);
         payload.put("did", did);
 
         ObjectNode key = OBJECT_MAPPER.createObjectNode();
@@ -329,13 +382,14 @@ public class IdentityHubHelper {
     }
 
     /**
-     * Base64url-encodes a string without padding, as used in IdentityHub API paths.
+     * URL-encodes a participant ID for the {@code participantContextId} segment of IdentityHub API paths.
+     * Since EDC 0.17 the IdentityHub takes the plain ID there, encoded once, no longer Base64url.
      *
-     * @param input the string to encode
-     * @return the Base64url-encoded string without padding
+     * @param participantId the participant ID (e.g., {@code did:web:fancy-marketplace.biz})
+     * @return the URL-encoded participant ID
      */
-    public static String base64UrlEncode(String input) {
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(input.getBytes());
+    public static String encodeParticipantId(String participantId) {
+        return URLEncoder.encode(participantId, StandardCharsets.UTF_8);
     }
 
     /**

@@ -39,7 +39,6 @@ backend exporter.
   - [Keycloak (Native OTEL)](#keycloak-native-otel)
   - [Scorpio (Quarkus Native OTEL)](#scorpio-quarkus-native-otel)
   - [tm-forum-api, contract-management, marketplace (Subchart extraEnv)](#tm-forum-api-contract-management-marketplace-subchart-extraenv)
-  - [decentralizedIam (Forward-Compatible Passthrough)](#decentralizediam-forward-compatible-passthrough)
 - [Auto-Instrumentation via OpenTelemetry Operator](#auto-instrumentation-via-opentelemetry-operator)
   - [Why Auto-Instrumentation?](#why-auto-instrumentation)
   - [Prerequisites](#prerequisites)
@@ -104,7 +103,7 @@ flowchart LR
 Enable tracing globally with a single value:
 
 ```bash
-helm upgrade --install my-dsc dsc/data-space-connector \
+helm upgrade --install my-dsc oci://quay.io/fiware/helm-charts/data-space-connector --version <version> \
   --set tracing.enabled=true
 ```
 
@@ -276,7 +275,7 @@ grafana:
 Or via `--set` flags:
 
 ```bash
-helm upgrade --install my-dsc dsc/data-space-connector \
+helm upgrade --install my-dsc oci://quay.io/fiware/helm-charts/data-space-connector --version <version> \
   --set tracing.enabled=true \
   --set tempo.enabled=true \
   --set grafana.enabled=true
@@ -573,10 +572,12 @@ fdsc-edc:
       pullPolicy: "IfNotPresent"
 ```
 
-> **Note:** If you override `fdsc-edc.common.additonalEnvVars`,
-> `initContainers`, or volume settings, you must manually merge the
-> tracing entries. See the inline comments in `values.yaml` for a
-> ready-to-copy snippet.
+!!! note
+
+    If you override `fdsc-edc.common.additonalEnvVars`,
+    `initContainers`, or volume settings, you must manually merge the
+    tracing entries. See the inline comments in `values.yaml` for a
+    ready-to-copy snippet.
 
 ### Keycloak (Native OTEL)
 
@@ -606,11 +607,13 @@ variables (`QUARKUS_OTEL_ENABLED=true`,
 `QUARKUS_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, etc.) through the
 Scorpio subchart's `env` hook.
 
-> **Note:** The current Scorpio container image (`scorpiobroker/all-in-one-runner:java-4.1.10`)
-> does not include the `quarkus-opentelemetry` extension, so the static
-> env vars have no effect. Use
-> [auto-instrumentation via the OTel Operator](#auto-instrumentation-via-opentelemetry-operator)
-> to inject the Java agent into Scorpio pods.
+!!! note
+
+    The current Scorpio container image (`scorpiobroker/all-in-one-runner:java-4.1.10`)
+    does not include the `quarkus-opentelemetry` extension, so the static
+    env vars have no effect. Use
+    [auto-instrumentation via the OTel Operator](#auto-instrumentation-via-opentelemetry-operator)
+    to inject the Java agent into Scorpio pods.
 
 **Per-component overrides:**
 
@@ -633,10 +636,12 @@ These components receive the same set of environment variables:
 `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_METRICS_EXPORTER=none`, and
 `OTEL_LOGS_EXPORTER=none`.
 
-> **Note:** These subcharts do not bundle an OTEL SDK, so the static
-> env vars alone will not produce traces. Use
-> [auto-instrumentation via the OTel Operator](#auto-instrumentation-via-opentelemetry-operator)
-> to inject the appropriate language agent.
+!!! note
+
+    These subcharts do not bundle an OTEL SDK, so the static
+    env vars alone will not produce traces. Use
+    [auto-instrumentation via the OTel Operator](#auto-instrumentation-via-opentelemetry-operator)
+    to inject the appropriate language agent.
 
 **Per-component overrides:**
 
@@ -673,7 +678,7 @@ an OpenTelemetry SDK or agent:
 | **Scorpio** | Quarkus (Java) | Image does not include the `quarkus-opentelemetry` extension; `QUARKUS_OTEL_ENABLED=true` is silently ignored. |
 | **tm-forum-api** | Micronaut (Java) | No OTEL SDK or Java agent present; `OTEL_SDK_DISABLED=false` has no effect. |
 | **contract-management** | Micronaut (Java) | Same as tm-forum-api. |
-| **marketplace** (charging backend) | Python | No OTEL SDK bundled. |
+| **marketplace** (charging backend) | Python | No OTEL SDK bundled. Runs Python 3.9, supported by the default agent `0.61b0`. Annotate `marketplace.bizEcosystemChargingBackend.deployment.additionalAnnotations`. |
 | **marketplace** (logic proxy) | Node.js | No OTEL SDK bundled. |
 
 The OpenTelemetry Operator solves this by injecting the appropriate
@@ -744,7 +749,7 @@ marketplace:
 marketplace:
   bizEcosystemLogicProxy:
     statefulset:
-      podAnnotations:
+      additionalAnnotations:
         instrumentation.opentelemetry.io/inject-nodejs: "true"
 ```
 
@@ -780,7 +785,8 @@ contract-management). See `k3s/monitoring.yaml` for a working example.
 |---|---|---|
 | `tracing.autoInstrumentation.enabled` | `false` | Master gate for the `Instrumentation` CR. |
 | `tracing.autoInstrumentation.java.image` | `ghcr.io/.../autoinstrumentation-java:2.11.0` | Java agent image injected by the operator. |
-| `tracing.autoInstrumentation.python.image` | `ghcr.io/.../autoinstrumentation-python:0.52b1` | Python agent image injected by the operator. |
+| `tracing.autoInstrumentation.python.image` | `ghcr.io/.../autoinstrumentation-python:0.61b0` | Python agent image injected by the operator. It runs in the application's Python and its bundled libraries have to load on it: 0.61b0 is the last one that works on Python 3.9. |
+| `tracing.autoInstrumentation.python.endpoint` | `http://<release>-opentelemetry-collector:4318` | OTLP/HTTP endpoint of the Python agent, which ships no gRPC exporter. Set it when the workloads export to another collector. |
 | `tracing.autoInstrumentation.nodejs.image` | `ghcr.io/.../autoinstrumentation-nodejs:0.57.0` | Node.js agent image injected by the operator. |
 | `opentelemetry-operator.enabled` | `false` | Deploy the OTel Operator subchart. |
 | `opentelemetry-operator.manager.resources` | 100m/128Mi req, 200m/256Mi lim | Operator manager pod resources. |
@@ -805,7 +811,7 @@ an OpenTelemetry SDK or agent:
 | **Scorpio** | Quarkus (Java) | Image does not include the `quarkus-opentelemetry` extension; `QUARKUS_OTEL_ENABLED=true` is silently ignored. |
 | **tm-forum-api** | Micronaut (Java) | No OTEL SDK or Java agent present; `OTEL_SDK_DISABLED=false` has no effect. |
 | **contract-management** | Micronaut (Java) | Same as tm-forum-api. |
-| **marketplace** (charging backend) | Python | No OTEL SDK bundled. |
+| **marketplace** (charging backend) | Python | No OTEL SDK bundled. Runs Python 3.9, supported by the default agent `0.61b0`. Annotate `marketplace.bizEcosystemChargingBackend.deployment.additionalAnnotations`. |
 | **marketplace** (logic proxy) | Node.js | No OTEL SDK bundled. |
 
 The OpenTelemetry Operator solves this by injecting the appropriate
@@ -876,7 +882,7 @@ marketplace:
 marketplace:
   bizEcosystemLogicProxy:
     statefulset:
-      podAnnotations:
+      additionalAnnotations:
         instrumentation.opentelemetry.io/inject-nodejs: "true"
 ```
 
@@ -912,7 +918,8 @@ contract-management). See `k3s/monitoring.yaml` for a working example.
 |---|---|---|
 | `tracing.autoInstrumentation.enabled` | `false` | Master gate for the `Instrumentation` CR. |
 | `tracing.autoInstrumentation.java.image` | `ghcr.io/.../autoinstrumentation-java:2.11.0` | Java agent image injected by the operator. |
-| `tracing.autoInstrumentation.python.image` | `ghcr.io/.../autoinstrumentation-python:0.52b1` | Python agent image injected by the operator. |
+| `tracing.autoInstrumentation.python.image` | `ghcr.io/.../autoinstrumentation-python:0.61b0` | Python agent image injected by the operator. It runs in the application's Python and its bundled libraries have to load on it: 0.61b0 is the last one that works on Python 3.9. |
+| `tracing.autoInstrumentation.python.endpoint` | `http://<release>-opentelemetry-collector:4318` | OTLP/HTTP endpoint of the Python agent, which ships no gRPC exporter. Set it when the workloads export to another collector. |
 | `tracing.autoInstrumentation.nodejs.image` | `ghcr.io/.../autoinstrumentation-nodejs:0.57.0` | Node.js agent image injected by the operator. |
 | `opentelemetry-operator.enabled` | `false` | Deploy the OTel Operator subchart. |
 | `opentelemetry-operator.manager.resources` | 100m/128Mi req, 200m/256Mi lim | Operator manager pod resources. |
@@ -926,7 +933,7 @@ integration:
 | Component | Reason |
 |---|---|
 | **Rainbow** | Slated for removal in a future release. |
-| **Registration jobs** (participant-registration, tmf-registration, dataplane-registration, rainbow-registration) | Short-lived batch jobs that do not benefit from continuous tracing. |
+| **Registration jobs** (participant-registration) | Short-lived batch jobs that do not benefit from continuous tracing. |
 | **MongoDB** | Database-level tracing is handled by the application drivers, not the server. |
 | **HashiCorp Vault** | Infrastructure component; tracing is configured independently if needed. |
 | **cert-manager** | Cluster-level operator; out of scope for application tracing. |

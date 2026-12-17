@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
+# Gets a credential from the Keycloak of the local environment: get_credential.sh <keycloak url>
+# <credential configuration id> <user> [format]. It logs in with the password grant, which the k3s
+# profiles turn on for the account-console client and the chart leaves off.
 
 set -u
 set -o pipefail
 
-if [ "$#" -ne 3 ]; then
-  echo "Usage: $0 <keycloak-url> <credential-configuration-id> <username>" >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+  echo "Usage: $0 <keycloak-url> <credential-configuration-id> <username> [format]" >&2
   exit 2
 fi
 
@@ -66,7 +69,7 @@ if [ -z "$credential_access_token" ]; then
   exit 1
 fi
 
-# KC main / patched 26.6.2 (keycloak/keycloak#47404) returns authorization_details
+# KC 26.7.0 (keycloak/keycloak#47404) returns authorization_details
 # with credential_identifiers — use credential_identifier when available, fall back
 # to credential_configuration_id for older Keycloaks.
 credential_identifier=$(printf '%s\n' "$token_response" | jq -r '

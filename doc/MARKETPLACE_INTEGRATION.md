@@ -2,9 +2,11 @@
 
 In order to offer data and data services or buy them, the FIWARE Data Space Connector supports the integration with the [FIWARE BAE Marketplace](https://github.com/FIWARE-TMForum). It can be enabled through the ```marketplace.enabled: true``` configuration. 
 
+> To set up a marketplace in your own provider deployment - MongoDB, the values, the login with Verifiable Credentials - see [Running a local marketplace](./deployment-integration/roles/provider/LOCAL_MARKETPLACE.md). This document describes the demo in the local deployment.
+
 ## Marketplace demo quickstart
 
-The Marketplace is part of the [Local Deployment](./deployment-integration/local-deployment/LOCAL.MD). For a clean, repeatable MacBook and Galaxy demonstration, use the [start-to-finish Marketplace runbook](../demo/MARKETPLACE_RUNBOOK.md). It is the canonical operational procedure and records every step needed to reproduce the working setup: deployment, checks, browser-only proxy, phone proxy, CA-aware Wallet, issuer/account/credential pairings, seller and buyer actions, error recovery, and cleanup.
+The Marketplace is part of the [Local Deployment](./deployment-integration/local-deployment/LOCAL.md). For a clean, repeatable MacBook and Galaxy demonstration, use the [start-to-finish Marketplace runbook](../demo/MARKETPLACE_RUNBOOK.md). It is the canonical operational procedure and records every step needed to reproduce the working setup: deployment, checks, browser-only proxy, phone proxy, CA-aware Wallet, issuer/account/credential pairings, seller and buyer actions, error recovery, and cleanup.
 
 In condensed form, deploy and validate the environment with:
 
@@ -101,7 +103,9 @@ If issuance reaches the Keycloak login but the Wallet then reports only **Oops, 
 
 #### Android Emulator
 
-> :warning: This is only tested on Ubuntu. In other systems, different solutions might be required.
+!!! warning
+
+    This is only tested on Ubuntu. In other systems, different solutions might be required.
 
 If running on the Mobile Phone is not possible or desirable, the Android Emulator can be used:
 
@@ -146,7 +150,9 @@ Once this is done, the camera can be connected to the emulator:
     adb uninstall eu.europa.ec.euidi  # first prepared install only; ignore "Unknown package"
     adb install demo/.state/wallet/EUDI-wallet-FIWARE-local.apk
 ```
-> :bulb: When first starting the app on the device, an error will be displayed. This is due to not having a Personal ID available in the demo environment and wallet and can just be ignored.
+!!! tip
+
+    When first starting the app on the device, an error will be displayed. This is due to not having a Personal ID available in the demo environment and wallet and can just be ignored.
 
 ##### Debug the wallet
 
@@ -177,9 +183,13 @@ Open the Marketplace at `https://marketplace.127.0.0.1.nip.io/` without an expli
 
 In order to test the marketplace integration, a Provider and a Consumer will be required. For both, Verifiable Credentials will be required. In the example, Credentials for both Participants will be in the same wallet. In real environments, every user will have its own wallet. 
 
-> :warning: All browser interactions need to happen in the proxied browser. The repository scripts configure Squid explicitly for their own API calls.
+!!! warning
 
-> :warning: When the pages are first opened in the browser, a certificate warning will be shown. The local environment uses self-signed certificates, add an exception for those sites.
+    All interactions need to happen in the proxied browser.
+
+!!! warning
+
+    When the pages are first opened in the browser, a certificate warning will be shown. The local environment uses self-signed certificates, add an exception for those sites.
 
 The following flow enables a customer to buy and use a visible service with the same `LegalPersonCredential` used for Marketplace checkout. The Android Wallet represents the human seller and buyer, while APISIX and OPA continue to protect the underlying EnergyReport.
 

@@ -2,7 +2,7 @@
 
 This runner deploys the repository's Minimum Viable Data Space and executes the focused, canonical Cucumber example. It demonstrates two participants and a trust anchor, credential issuance, policy and entity creation, authenticated access to provider data, and rejection of unauthenticated access. The cluster is deliberately left running after the test so it can be inspected and demonstrated.
 
-The implementation wraps the existing [`local_deployment.feature`](../it/src/test/resources/it/local_deployment.feature) and Maven profiles; it does not maintain a second deployment recipe. For the component-level explanation and manual API examples, see the [local deployment guide](../doc/deployment-integration/local-deployment/LOCAL.MD).
+The implementation wraps the existing [`local_deployment.feature`](../it/src/test/resources/it/local_deployment.feature) and Maven profiles; it does not maintain a second deployment recipe. For the component-level explanation and manual API examples, see the [local deployment guide](../doc/deployment-integration/local-deployment/LOCAL.md).
 
 ## Requirements
 

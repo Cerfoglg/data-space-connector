@@ -1,7 +1,9 @@
 # Integration with AWS Garnet Framework
 
-> :construction: Please note, that this document is currently being reworked for the latest updates of the 
-> connector and does not contain the latest information
+!!! warning "Work in progress"
+
+    Please note, that this document is currently being reworked for the latest updates of the
+    connector and does not contain the latest information
 
 ## Overview
 
@@ -29,7 +31,7 @@ This deployment example focuses on 2 possible initial configurations of infrastr
 In any of the previous cases, an Amazon EKS Cluster is needed to deploy the Data Space Connector. However, if there is an existing Amazon EKS Cluster in your AWS, it can be leveraged for this deployment and no additional cluster must be created. The next steps will help deploying a new cluster from scratch for the connector deployment.
 
 ### Amazon EKS Cluster Creation
-If the creation of a dedicated Kubernetes cluster is considered for the deployment of the FIWARE Data Spaces Connector, it is recommended that users follow the instructions to create a new Amazon EKS Cluster available in the [official Amazon EKS Immersion Workshop](https://catalog.workshops.aws/eks-immersionday/en-US/introduction#confirm-eks-setup)
+If the creation of a dedicated Kubernetes cluster is considered for the deployment of the FIWARE Data Spaces Connector, it is recommended that users follow the instructions to create a new Amazon EKS Cluster available in the [official Amazon EKS Immersion Workshop](https://www.eksworkshop.com/docs/introduction/getting-started/)
 
 #### AWS EKS Cluster Setup with Fargate Profile
 
@@ -145,6 +147,6 @@ kubectl apply -n kube-system -f ./yaml/nginx-ingress-controller.yaml
 ## Next Steps
 Once your Amazon EKS Cluster is ready, head to the specific step-by-step procedure that best describes your current environment in the following links of this documentation:
 
-* [1/ No existing AWS Garnet Framework deployment in the AWS Account](./scenario-1-deployment/)
+* [1/ No existing AWS Garnet Framework deployment in the AWS Account](./scenario-1-deployment/README.md)
 
-* [2/ Existing AWS Garnet Framework deployment in the AWS Account with a Context Broker on AWS ECS Fargate](./scenario-2-deployment/)
+* [2/ Existing AWS Garnet Framework deployment in the AWS Account with a Context Broker on AWS ECS Fargate](./scenario-2-deployment/README.md)

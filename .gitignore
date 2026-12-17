@@ -6,5 +6,11 @@ helm
 target
 maven-status
 .idea
+
+# local demo state and logs
 /demo/.state/
 /demo/logs/
+
+# local consent-demo artifacts (holder identity incl. private key, local CA)
+/cert/
+/local-ca.crt

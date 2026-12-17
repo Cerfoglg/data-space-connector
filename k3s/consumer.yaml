@@ -2,6 +2,10 @@ cert-manager:
   enabled: false
 
 keycloak:
+  # own user instead of the chart's default `postgres` (local and test environments)
+  database:
+    username: keycloak
+    existingSecret: keycloak.postgres.credentials.postgresql.acid.zalan.do
   resources:
     requests:
       cpu: "100m"
@@ -75,7 +79,9 @@ keycloak:
         - name: providers
           mountPath: /providers
   extraVolumeMounts:
-    - mountPath: /did-material
+    # Since KC 26.6.4 the java-keystore realm key provider only reads keystores from
+    # ${kc.home.dir}/data/<realm-name>, so the directory name must match `realm.name`.
+    - mountPath: /opt/keycloak/data/test-realm
       name: did-material
     - mountPath: /opt/keycloak/data/import
       name: realms
@@ -94,7 +100,7 @@ keycloak:
       emptyDir: {}
   issuerDid: did:web:fancy-marketplace.biz
   signingKey:
-    storePath: /did-material/cert.pfx
+    storePath: /opt/keycloak/data/test-realm/cert.pfx
     storePassword: "${STORE_PASS}"
     keyAlias: didPrivateKey
     keyPassword: "${STORE_PASS}"
@@ -131,10 +137,15 @@ keycloak:
           name: keystore-password
           key: password
   realm:
+    # local and test environments only: the integration tests and doc/scripts/get_credential.sh
+    # log in with the password grant, which the chart leaves off
+    defaultClients:
+      account-console:
+        directAccessGrantsEnabled: true
     frontendUrl: https://keycloak-consumer.127.0.0.1.nip.io
     import: true
     name: test-realm
-    # -- KC main (carried by SEAMWARE 26.6.2 patched image) ties /create-credential-offer
+    # -- KC 26.7.0 ties /create-credential-offer
     # to a per-user `verifiableCredentials` list — without it the endpoint answers
     # 400 invalid_credential_offer_request "User 'X' does not have verifiable credential 'Y'".
     # `issueCredentialsToUsers` auto-populates every user with the full set of VCs
@@ -156,7 +167,7 @@ keycloak:
           verifiable_credential_type: "LegalPersonCredential"
           credential_signing_alg: "ES256"
           credential_build_config.token_jws_type: "dc+sd-jwt"
-          # KC 26.6.2 SD-JWT red list (iss, iat, nbf, exp, cnf, vct, status) MUST
+          # KC 26.7.0 SD-JWT red list (iss, iat, nbf, exp, cnf, vct, status) MUST
           # stay disclosed; including them avoids `UndisclosedClaims contains red
           # listed claim names`. roles/email are the domain-specific visible claims.
           credential_build_config.sd_jwt.visible_claims: "iss,iat,nbf,exp,cnf,vct,status,roles,email"
@@ -204,6 +215,12 @@ keycloak:
           - name: usd-list-claim-mapper
             protocol: oid4vc
             protocolMapper: oid4vc-status-list-claim-mapper
+          - name: usd-id-claim-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-subject-id-mapper
+            config:
+              userAttribute: email
+              claim.name: id
       # Dedicated credential for the provider-owned local Marketplace. Keep
       # user-sd targeted at fancy-marketplace.biz for the central Marketplace
       # profile, where that organization operates the Marketplace.
@@ -295,6 +312,12 @@ keycloak:
             protocolMapper: oid4vc-status-list-claim-mapper
             config:
               metadata.claim.paths: firstName, lastName
+          - name: mp-id-claim-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-subject-id-mapper
+            config:
+              userAttribute: email
+              claim.name: id
       legal-person-credential:
         attributes:
           format: "jwt_vc_json"
@@ -749,6 +772,21 @@ keycloak:
         },
         "groups": []
       }
+    # -- scopes the fdsc-edc 2.0.0 v5beta management API requires in the token; `admin` grants
+    # every participant context
+    clientScopes:
+      - name: management-api:read
+        protocol: openid-connect
+        attributes:
+          include.in.token.scope: "true"
+      - name: management-api:write
+        protocol: openid-connect
+        attributes:
+          include.in.token.scope: "true"
+      - name: management-api:admin
+        protocol: openid-connect
+        attributes:
+          include.in.token.scope: "true"
     clients:
       - clientId: did:web:mp-operations.org
         enabled: true
@@ -876,9 +914,34 @@ keycloak:
         defaultClientScopes: []
         optionalClientScopes: []
         optionalClientScopes: ["membership-credential"]
+      # client-credentials client the DSP ITs use to call the DCP controlplane's management API
+      - clientId: edc-management
+        enabled: true
+        description: Client calling the fdsc-edc management API
+        clientAuthenticatorType: client-secret
+        secret: edc-management-client-secret
+        redirectUris: []
+        webOrigins: []
+        bearerOnly: false
+        consentRequired: false
+        standardFlowEnabled: false
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: true
+        publicClient: false
+        protocol: openid-connect
+        fullScopeAllowed: true
+        defaultClientScopes: ["management-api:read", "management-api:write", "management-api:admin"]
+        optionalClientScopes: []
 
 did:
   enabled: true
+  # with certPath did-helper writes nothing, so it runs on a read-only root filesystem
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
   config:
     server:
       hostUrl: "http://fancy-marketplace.biz"
@@ -919,11 +982,33 @@ tm-forum-api:
 decentralizedIam:
   enabled: true
   vcAuthentication:
+    # the cluster-wide operator is installed once, as the operators release (k3s/operators.yaml)
+    postgres-operator:
+      enabled: false
     vcverifier:
+      deployment:
+        # own user instead of the chart's default `postgres` (local and test environments)
+        database:
+          existingSecret:
+            name: ccs.postgres.credentials.postgresql.acid.zalan.do
       enabled: false
     credentials-config-service:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: ccs
+        existingSecret:
+          enabled: true
+          name: ccs.postgres.credentials.postgresql.acid.zalan.do
+          key: password
       enabled: false
     trusted-issuers-list:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: til
+        existingSecret:
+          enabled: true
+          name: til.postgres.credentials.postgresql.acid.zalan.do
+          key: password
       enabled: false
     managedPostgres:
       enabled: true
@@ -931,19 +1016,28 @@ decentralizedIam:
         volume:
           storageClass: "local-path"
         users:
-          ngb:
-            - createdb
           statuslist:
             - createdb
         databases:
-          ngb: ngb
           statuslistdb: statuslist
         preparedDatabases:
+          # Scorpio's database, created with PostGIS by the operator. Scorpio connects as
+          # ngb_owner_user (defaultUsers), not as the superuser; its migrations need the public schema
           ngb:
+            defaultUsers: true
+            schemas:
+              public: {}
             extensions:
               postgis: public
   odrlAuthorization:
     odrl-pap:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: pap
+        existingSecret:
+          enabled: true
+          name: pap.postgres.credentials.postgresql.acid.zalan.do
+          key: password
       enabled: false
     apisix:
       enabled: false
@@ -1015,6 +1109,13 @@ statusListServer:
         memory: "128Mi"
 
 scorpio:
+  # own user instead of the chart's default `postgres` (local and test environments)
+  db:
+    user: ngb_owner_user
+    existingSecret:
+      enabled: true
+      name: ngb-owner-user.postgres.credentials.postgresql.acid.zalan.do
+      key: password
   enabled: false
 
 fdsc-dashboard:

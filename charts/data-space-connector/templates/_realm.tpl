@@ -19,7 +19,11 @@ merges extra attributes (string or map), and appends verifiable credential attri
 */}}
 {{- define "dsc.realmAttributes" -}}
 {{- $issuerDid := include "dsc.issuerDid" . -}}
-{{- $attrs := dict "frontendUrl" (.Values.keycloak.realm.frontendUrl | default "") "issuerDid" $issuerDid -}}
+{{/* Both spellings are read: values.yaml has shipped `frontendURL` since forever while this
+     template only ever looked at `frontendUrl`, so the documented key silently produced an empty
+     attribute and Keycloak fell back to deriving the issuer URL from the request. */}}
+{{- $frontendUrl := .Values.keycloak.realm.frontendUrl | default .Values.keycloak.realm.frontendURL | default "" -}}
+{{- $attrs := dict "frontendUrl" $frontendUrl "issuerDid" $issuerDid -}}
 {{- if .Values.keycloak.realm.attributes -}}
 {{- $extra := .Values.keycloak.realm.attributes -}}
 {{- if kindIs "string" .Values.keycloak.realm.attributes -}}
@@ -152,6 +156,7 @@ that user out entirely).
 {{/*
 Transform defaultClients (map keyed by clientId) into a list, injecting clientId from the key.
 Also extends each client's optionalClientScopes with all clientScope names.
+A client set to null (`defaultClients.<clientId>: null`) is left out of the realm.
 */}}
 {{- define "dsc.defaultClients" -}}
 {{- $defaultScopes := .Values.keycloak.realm.defaultClientScopes | default list -}}
@@ -166,6 +171,7 @@ Also extends each client's optionalClientScopes with all clientScope names.
 {{- end -}}
 {{- $clients := list -}}
 {{- range $key, $val := .Values.keycloak.realm.defaultClients | default dict -}}
+{{- if $val -}}
 {{- $clientDefaultScopes := $val.defaultClientScopes | default list -}}
 {{- $optScopes := $val.optionalClientScopes | default list -}}
 {{- range $scopeNames -}}
@@ -175,6 +181,7 @@ Also extends each client's optionalClientScopes with all clientScope names.
 {{- end -}}
 {{- $optScopes = $optScopes | uniq -}}
 {{- $clients = append $clients (merge (dict "clientId" $key "optionalClientScopes" $optScopes) $val) -}}
+{{- end -}}
 {{- end -}}
 {{- dict "list" $clients | toPrettyJson -}}
 {{- end -}}
@@ -207,7 +214,7 @@ this template.
           "directAccessGrantsEnabled" false
           "implicitFlowEnabled" false
           "serviceAccountsEnabled" false
-          "redirectUris" (list $lissi.redirectUri)
+          "redirectUris" (ternary (list $lissi.redirectUri) $lissi.redirectUri (kindIs "string" $lissi.redirectUri))
           "webOrigins" (list "+")
           "protocol" "openid-connect"
           "attributes" ($lissi.attributes | default dict)
@@ -223,7 +230,7 @@ this template.
           "directAccessGrantsEnabled" false
           "implicitFlowEnabled" false
           "serviceAccountsEnabled" false
-          "redirectUris" (list $eudi.redirectUri)
+          "redirectUris" (ternary (list $eudi.redirectUri) $eudi.redirectUri (kindIs "string" $eudi.redirectUri))
           "webOrigins" (list "+")
           "protocol" "openid-connect"
           "attributes" ($eudi.attributes | default dict)
@@ -264,7 +271,8 @@ Build a list of client scopes derived from verifiableCredentials.
 Each VC entry generates one client scope with protocol "oid4vc" and the VC's
 attributes attached to the scope itself (the VC name is the scope name).
 Attribute keys are auto-prefixed with `vc.` if the user did not write them
-prefixed already. Map / slice attribute values are JSON-encoded.
+prefixed already, except for the keys listed in `dsc.vcScopeUnprefixedAttributes`.
+Map / slice attribute values are JSON-encoded.
 
 Defaults applied when the user does not set them explicitly:
   - `vc.issuer_did` is filled from `dsc.issuerDid` (elsi.did / keycloak.issuerDid / "${DID}").
@@ -280,7 +288,23 @@ Defaults applied when the user does not set them explicitly:
 ref: https://github.com/keycloak/keycloak/blob/26.6.1/server-spi-private/src/main/java/org/keycloak/models/oid4vci/CredentialScopeModel.java
 Skipped when clientScope.create is explicitly set to false.
 */}}
+{{/*
+Client-scope attribute keys that must reach the scope verbatim, without the `vc.` prefix
+`dsc.vcClientScopes` otherwise applies.
+
+They are not Keycloak `CredentialScopeModel` attributes, so nothing strips a prefix back off
+before they are read:
+
+  - `jades.enabled` is read by the keycloak-jades-vc-issuer plugin's `JAdESSigningPolicy`
+    through a raw `clientScope.getAttribute("jades.enabled")`. Prefixed, the plugin sees
+    nothing and silently falls back to its per-format default.
+*/}}
+{{- define "dsc.vcScopeUnprefixedAttributes" -}}
+jades.enabled
+{{- end -}}
+
 {{- define "dsc.vcClientScopes" -}}
+{{- $unprefixed := splitList "\n" (include "dsc.vcScopeUnprefixedAttributes" .) -}}
 {{- $scopes := list -}}
 {{- $defaultIssuerDid := include "dsc.issuerDid" . -}}
 {{- range $vcKey, $vcVal := .Values.keycloak.realm.verifiableCredentials | default dict -}}
@@ -293,7 +317,7 @@ Skipped when clientScope.create is explicitly set to false.
 {{- $val = $attrVal | toJson -}}
 {{- end -}}
 {{- $key := $attrKey -}}
-{{- if not (hasPrefix "vc." $attrKey) -}}
+{{- if not (or (hasPrefix "vc." $attrKey) (has $attrKey $unprefixed)) -}}
 {{- $key = printf "vc.%s" $attrKey -}}
 {{- end -}}
 {{- $_ := set $attrs $key (printf "%v" $val) -}}
@@ -301,6 +325,31 @@ Skipped when clientScope.create is explicitly set to false.
 {{/* Derive vc.supported_credential_types from vc.verifiable_credential_type when not set. See header comment above. */}}
 {{- if and (not (hasKey $attrs "vc.supported_credential_types")) (hasKey $attrs "vc.verifiable_credential_type") -}}
 {{- $_ := set $attrs "vc.supported_credential_types" (index $attrs "vc.verifiable_credential_type") -}}
+{{- end -}}
+{{/*
+Keep the two lifetime attributes in sync. `vc.expiry_in_seconds` is what the admin console
+displays, but the `exp` of the issued credential comes from `vc.refresh_interval_in_seconds`, so
+setting only one of them produces a credential that expires at a completely different time than
+the console claims - with Keycloak's default of 604800 that is a week instead of whatever was
+configured. Mirroring whichever one was set keeps the two from disagreeing; setting neither leaves
+Keycloak's own defaults alone, since a credential lifetime is a policy decision and not the
+chart's to invent.
+*/}}
+{{- if and (hasKey $attrs "vc.expiry_in_seconds") (not (hasKey $attrs "vc.refresh_interval_in_seconds")) -}}
+{{- $_ := set $attrs "vc.refresh_interval_in_seconds" (index $attrs "vc.expiry_in_seconds") -}}
+{{- else if and (hasKey $attrs "vc.refresh_interval_in_seconds") (not (hasKey $attrs "vc.expiry_in_seconds")) -}}
+{{- $_ := set $attrs "vc.expiry_in_seconds" (index $attrs "vc.refresh_interval_in_seconds") -}}
+{{- end -}}
+{{/*
+Sign with the key id the DID document actually publishes. When the identityhub serves the DID
+document it publishes the signing key under `<did>#<keyAlias>`, while Keycloak defaults
+`vc.signing_key_id` to the bare DID - and a bare-DID kid is not resolvable in that document, so
+issuance fails outright with "No key for id '<did>' and algorithm ... available". Only applied
+when the participant bootstrap is on, i.e. when the identityhub is the one publishing the
+document; a did-helper-served document keeps Keycloak's default.
+*/}}
+{{- if and (not (hasKey $attrs "vc.signing_key_id")) $.Values.identityhub.enabled (dig "bootstrap" "enabled" false $.Values.identityhub) -}}
+{{- $_ := set $attrs "vc.signing_key_id" (include "dsc.identityhub.keyId" $) -}}
 {{- end -}}
 {{- $scopes = append $scopes (dict
     "name" $vcKey
@@ -328,7 +377,7 @@ are resolved by the caller via tpl.
   "verifiableCredentialsEnabled": true,
   "enabled": true,
   "attributes": {{ include "dsc.realmAttributes" . | indent 4 | trim }},
-  "sslRequired": {{ .Values.keycloak.realm.sslRequired | default "none" | quote }},
+  "sslRequired": {{ .Values.keycloak.realm.sslRequired | default "external" | quote }},
   "roles": {
     "realm": {{ include "dsc.realmRoles" . | indent 6 | trim }},
     "client": {{ include "dsc.clientRoles" . | indent 6 | trim }}
@@ -395,7 +444,7 @@ and appends the signing key (elsi / signingKey / test-key fallback).
     "providerId" "java-keystore"
     "subComponents" (dict)
     "config" (dict
-        "keystore" (list "/did-material/cert.pfx")
+        "keystore" (list (printf "/opt/keycloak/data/%s/cert.pfx" .Values.keycloak.realm.name))
         "keystorePassword" (list "${STORE_PASS}")
         "keyAlias" (list "didPrivateKey")
         "keyPassword" (list "${STORE_PASS}")

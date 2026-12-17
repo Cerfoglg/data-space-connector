@@ -1,27 +1,334 @@
-# AGENTS.md
+# FIWARE Data Space Connector
 
-This file is the working map for agents modifying this repository. It applies to the entire repository. Read it before
-starting a task, then open only the task-specific documentation and source files linked below.
+## Overview
+Umbrella Helm chart repository that bundles all components of the FIWARE Data
+Space Connector (DSC) -- identity, DSP (EDC/Rainbow), contract management,
+marketplace -- into a single deployable artifact. No application code lives
+here; this repo is packaging and integration glue.
 
-Last updated for the standalone Energy Insights policy on 2026-09-18. Update this file whenever those
-workflows or their source-of-truth locations change.
+## Tech Stack
+- Packaging: Helm 3 (umbrella chart with subchart dependencies).
+- Components deployed: EDC-based IdentityHub (Java 21), fdsc-edc (Java 21),
+  Rainbow DSP (Rust), Keycloak 26.7.x (CloudPirates chart 0.21.19; upstream
+  image `docker.io/keycloak/keycloak:26.7.0`), Scorpio Broker (Quarkus/Java),
+  TMForum API (Java), Contract Management, Business API Ecosystem, MongoDB,
+  HashiCorp Vault, cert-manager, OpenTelemetry Collector.
+- Build / Release: GitHub Actions (`.github/workflows/`), helm package +
+  publish to `gh-pages`. Top-level `pom.xml` drives local k3s-based
+  integration tests (`it/`).
+- Test: helm lint, helm template, helm-unittest (`charts/data-space-connector/tests/`),
+  k3s integration tests under `it/`.
 
-## Repository purpose
+## Project Structure
+```
+charts/
+  data-space-connector/       # umbrella chart (THE thing)
+    Chart.yaml                # dependencies: decentralizedIam, keycloak,
+                              # scorpio, tm-forum-api, contract-management,
+                              # marketplace, fdsc-edc, vault, did, cert-manager,
+                              # opentelemetry-collector
+    values.yaml               # ~4190 lines -- every knob lives here
+    templates/                # in-chart manifests (see below)
+    tests/                    # helm-unittest suites
+      tracing_test.yaml       # OTEL tracing tests (33 tests, 361 asserts)
+  trust-anchor/               # secondary chart: TIR/TIL, Zalando postgres, and
+                              # the consent authority (consent-manager +
+                              # consent-facade subcharts, NetworkPolicies).
+                              # No values.schema.json; tests in tests/
 
-This repository packages the FIWARE Data Space Connector as a Helm umbrella chart and supplies local Kubernetes
-integration scenarios. The connector combines:
+charts/data-space-connector/templates/
+  identityhub-deployment.yaml # EDC IdentityHub (Java, tractusx/identityhub)
+  rainbow-deployment.yaml     # Rainbow DSP (Rust, quay.io/wi_stefan/rainbow)
+  dsconfig-deployment.yaml    # static /.well-known/data-space-configuration
+  dsconfig-cm.yaml / -service.yaml
+  identityhub-cm.yaml / -datasource-cm.yaml / -logging.yaml / -ingress.yaml
+  identityhub-service.yaml
+  participant-registration-job.yaml
+  participant-registration.yaml
+  mongodb.yaml                # internal MongoDB (when not using operator)
+  cert-manager-issuer.yaml, elsi-secret.yaml, issuance-secrets.yaml
+  bae-prep-cm.yaml, ca-script.yaml, credentials-script.yaml
+  extra-manifests.yaml, realm.yaml
+  _helpers.tpl, _realm.tpl
 
-- OID4VC authentication: VCVerifier, Credentials Config Service, Trusted Issuers List, Keycloak issuers, DIDs, and
-  Wallet credentials.
-- ODRL authorization: APISIX as the policy-enforcement point, an OPA sidecar as the decision point, and ODRL-PAP as
-  the policy administration point.
-- Commerce and contracting: TM Forum APIs, Contract Management, and the FIWARE BAE Marketplace.
-- Data/control planes: Scorpio NGSI-LD plus optional DSP/DCP/EDC integrations.
+doc/
+  README.md                   # docs index
+  deployment-integration/     # role-based and scenario-based guides
+    observability/README.md   # OTEL tracing guide (architecture, per-component)
+  flows/                      # mermaid sequence diagrams
+  release-notes/              # per-version changelogs
+    9-x.md                    # 9.0.0 breaking changes + 9.1.0 OTEL tracing
+  adr/                        # architecture decision records
 
-The main chart is under `charts/data-space-connector/`. The local demo deploys a trust anchor, provider, consumer, and
-supporting infrastructure into a Maven-managed k3s container.
+it/                           # k3s-based integration tests (Maven-driven)
+k3s/                          # k3s bootstrap manifests for local dev
+  provider.yaml               # 1300 lines, no observability section yet
+helpers/                      # reference assets (e.g. Gaia-X trust anchors)
+schema/                       # JSON schemas used by components
+.github/workflows/            # check.yaml, test.yaml, pre-release.yml,
+                              # release.yml, stale-issues.yaml
+pom.xml                       # drives local-deploy + integration tests
+```
 
-## Preserve the working tree
+## Build & Test
+- Dependency fetch: `helm dependency update charts/data-space-connector`
+- Lint: `helm lint charts/data-space-connector`
+- Render: `helm template test charts/data-space-connector -f <values>.yaml`
+- Unit tests: `helm unittest charts/data-space-connector` (runs in CI). The
+  trust-anchor chart lives in its own repo (FIWARE/trust-anchor) and is tested there.
+- Values schema: `.github/scripts/values-schema.sh` regenerates
+  `values.schema.json` from `values.yaml`; `--check` fails when it is stale
+  (requires helm-unittest plugin, pinned to v0.6.3 in CI)
+- Integration (local k3s, slow): `mvn -f pom.xml verify`
+- CI entry points: `.github/workflows/check.yaml` (lint) and
+  `.github/workflows/test.yaml` (helm-unittest + integration).
+
+## Key Conventions
+- Every `values.yaml` key carries a `# --` comment (helm-docs format) so
+  the values table in `README.md` regenerates cleanly. Keep new values
+  documented the same way.
+- `values.schema.json` is generated from `values.yaml` and validates this
+  chart's own keys: a key that is not in `values.yaml` is refused. Every key
+  a template reads must therefore be declared, with a default the template
+  treats as unset. Regenerate the schema after any change to `values.yaml`.
+  Add a `# @schema` block right above a key when its default does not tell
+  the generator enough:
+  - an empty default (`key:`) or one that also takes another type:
+    `type: [string, "null"]`, `type: [string, integer]`, ...;
+  - a map that takes arbitrary keys (annotations, labels, resources,
+    security contexts, env maps, ...), and every subchart's key:
+    `type: object`, `additionalProperties: true` and `properties: {}`.
+  A value removed from under a subchart's key, which the schema cannot
+  refuse, gets a `fail` in `templates/removed-values.yaml`.
+- Feature toggles follow `<component>.enabled` and `{{- if ... }}` gates
+  wrap the entire template file.
+- Container env blocks always end with three extension points in this
+  order: `env:` (map), `envValueFrom:` (map), `envFrom:` (secrets/
+  configmaps lists). New env vars should respect that pattern and not
+  clobber user-provided maps -- append, never overwrite.
+- Subchart-specific knobs live under the subchart's alias
+  (`fdsc-edc:`, `scorpio:`, `keycloak:`, `contract-management:`,
+  `marketplace:`, `decentralizedIam:`, `did:`, `vault:`,
+  `cert-manager:`, `opentelemetry-collector:`). The umbrella chart only
+  overrides values; it does not template the subcharts' manifests.
+- Pod security context is strict (runAsNonRoot, readOnlyRootFilesystem,
+  drop ALL capabilities). Any new container must match that.
+- Chart version (`charts/data-space-connector/Chart.yaml` `version:`)
+  follows semver; bump minor for additive features.
+- Comment density: values keys get one `# --` line (two-three when a
+  contract needs it); templates explain *why* in `{{- /* ... */}}` blocks
+  above non-obvious logic; helm-unittest suites open with a short header
+  comment and one `it:` per behaviour. Java IT classes carry one-line
+  Javadoc on public constants and step methods. Match that, no more.
+
+## Pod Scheduling Fields
+- The chart templates 11 workloads of its own (6 Deployments, 5 Jobs). Pods
+  that come from subcharts are configured by overriding the subchart's own
+  values, never by templating them here -- see the subchart rule above.
+- Deployments carry the full block: `nodeSelector`, `affinity`,
+  `tolerations`, `topologySpreadConstraints`, `priorityClassName`. Jobs carry
+  `priorityClassName` only; spreading a single-pod Job is meaningless.
+- Always gate with `{{- with }}`, never a bare `if` plus interpolation. An
+  unset value (`""`, `[]`, `{}`) renders nothing, so upgrading an existing
+  release is a no-op. `tests/scheduling_test.yaml` pins that behaviour.
+- Field indentation is 6 spaces with `nindent 8` in every one of the 11
+  files, Jobs included: their podSpec is `spec.template.spec`, same depth as
+  a Deployment's. Watch out for `backoffLimit`, which sits at 2 spaces on the
+  Job spec -- appending after it puts the field on the wrong object.
+- Each workload hangs off the key it already uses for the rest of its config:
+  `identityhub`, `identityhub.bootstrap` (shared by the bootstrap and
+  rotation Jobs), `rainbow`, `dataSpaceConfig`, `statusListServer`,
+  `statusListServer.redis`, `registration`, `tracing` (both otel helper
+  Jobs), `vault.unattended`.
+- The last one sits inside a subchart's values namespace. That is deliberate:
+  `vault-unsealer-deployment.yaml` reads `$p := .Values.vault.unattended`. The
+  subchart does not declare the key and ships no `additionalProperties: false`
+  schema, so the extra key is inert for it.
+- `status-list-server-redis.yaml` holds a Deployment and a Service in one
+  file. The fields belong to the Deployment, before the `---`.
+- CRs are not templated workloads: scheduling for `mongodb.yaml` goes through
+  `managedMongo.spec.statefulSet`, and for `trust-anchor/postgres.yaml`
+  through `managedPostgres.config` (the Zalando CR has its own
+  `podPriorityClassName`).
+- `identityhub-rotation-job.yaml` is deliberately not a Helm hook and its name
+  is pinned by `bootstrap.rotation.instance`. Changing
+  `identityhub.bootstrap.priorityClassName` while a completed rotation Job of
+  the same name exists fails the upgrade with "field is immutable" until the
+  instance is bumped. The other five Jobs are hooks with
+  `before-hook-creation`, so they are recreated.
+
+## Documentation
+- Docs are link-checked by `.github/scripts/check-links.sh` (lychee in Docker, `lychee.toml`, offline): every
+  relative link and `#anchor` in Markdown must resolve. `doc/README.md` keeps a
+  doctoc ToC between the `START doctoc`/`END doctoc` markers -- update it
+  when adding a heading.
+- Every architectural decision should be documented in the ADR format in the folder doc/adr
+- Every new/modified feature should be documented in the README.md or its corresponding markdown document in doc/
+
+## OpenTelemetry Tracing (from ticket-28)
+The chart already has a full OTEL tracing integration (chart version 9.1.0):
+- Global `tracing:` block in `values.yaml` (line ~2731) controls
+  `OTEL_*` env vars on all workloads.
+- `opentelemetry-collector` subchart (v0.152.0) deploys an in-cluster
+  Collector; its config lives in `values.yaml` under
+  `opentelemetry-collector.config:` (line ~2806).
+- `_helpers.tpl` has six helpers: `dsc.otel.defaultEndpoint`,
+  `dsc.otel.endpoint`, `dsc.otel.resourceAttributes`, `dsc.otel.env`,
+  plus per-subchart variants (`dsc.otel.scorpio.envList`,
+  `dsc.otel.fdscEdc.envList`, `dsc.otel.keycloak.secretName`, etc.).
+- The Collector currently uses the **subchart's built-in ConfigMap**
+  (`opentelemetry-collector.configMap.create: true` is the default) with
+  a `debug` exporter only. Commented-out examples for Tempo, Jaeger, and
+  Honeycomb exporters are in `values.yaml` (line ~2850).
+- The subchart supports `configMap.create: false` +
+  `configMap.existingName: "<name>"` to use a custom ConfigMap; the
+  `existingName` field is tpl-rendered so template expressions work.
+  The ConfigMap **must** use the key `relay` for the collector config YAML.
+- Tracing tests live in `charts/data-space-connector/tests/tracing_test.yaml`.
+
+## Keycloak / OID4VCI wallet issuance (10.x)
+10.x migrated Keycloak to the CloudPirates chart + KC 26.6.x/26.7.x with the
+post-26.4 OID4VCI model. Hard-won gotchas (full detail in `doc/release-notes/10-x.md`):
+- **Image:** since 10.4.0 the chart runs the upstream default
+  `docker.io/keycloak/keycloak:26.7.0` (CloudPirates chart 0.21.19) and sets **no**
+  `keycloak.image` override. The old `quay.io/seamware/keycloak:26.6.3` fork is
+  obsolete — 26.7.0 carries both the Liquibase changeset
+  `26.7.0-verifiable-credential` (fixes `column ... version does not exist` on a
+  reused pre-26.4 DB) and the OID4VCI QR-endpoint fix.
+- **Keystore path:** since KC 26.6.4 the `java-keystore` realm key provider only
+  reads keystores from `/opt/keycloak/data/<realm-name>/`. Both the Keycloak
+  container's `extraVolumeMounts` entry and `keycloak.signingKey.storePath` (and
+  `elsi.storePath`) must sit inside that folder; the init container may keep
+  writing to its own `/did-material` mount of the same emptyDir.
+- **Credential encryption:** the issuer advertises request + response encryption.
+  Wallets that encrypt must set the JWE `kid` and must not send a top-level `alg`
+  in `credential_response_encryption`; the EUDI wallet needs
+  `eudi-lib-ios-openid4vci-swift` ≥ 0.40.0. Lissi does not encrypt (unaffected).
+  Response encryption is not disableable via config (RSA token key always offers RSA-OAEP).
+- **DCQL:** `jwt_vc_json` uses `meta.type_values` (array of string arrays);
+  sd-jwt uses `meta.vct_values` (flat array); `credential_sets` must be non-null.
+- **Realm import:** KC does not re-import an existing realm — recreate it to apply
+  `keycloak.realm.*` changes. Bitnami→CloudPirates upgrades need the keycloak
+  StatefulSet deleted (immutable-field change).
+- **Wallet preset + per-user VCs:** `keycloak.realm.wallets` (Lissi/EUDI clients);
+  `wallets.issueCredentialsToUsers: true` auto-assigns realm VCs to declared users.
+
+## Consent Management (ticket-109)
+Migrated from the Prometheus-X consent-manager (Node, MongoDB, shared consent
+key, authority APISIX facade routes) to `dsc-consent-manager` (Java,
+PostgreSQL, validates VCVerifier JWTs itself; chart
+`oci://quay.io/fiware/helm-charts/dsc-consent-manager`, API base `/v1`,
+ports 8080 API / 9090 management).
+- Pieces: trust-anchor chart (manager, authority consent-facade,
+  NetworkPolicies, setup Job, DB); DSC chart only wires the provider side
+  (`consent-facade`, `consent-owner-resolver`) and has no `consentManagement`
+  key of its own.
+- The consent-manager's database comes from the Zalando operator
+  (`managedPostgres.config.databases`), which creates it on every sync, on a
+  fresh cluster and an existing volume alike. The setup Job only owns the two
+  Secrets (`consent-manager-env`, `consent-manager-signing-keys`); its
+  ServiceAccount and RBAC are optional
+  (`consentManagement.setup.serviceAccount` / `.rbac`).
+- k3s scenario: `k3s/consent-trust-anchor.yaml` (2nd DSC release
+  `consent-authority` in ns `trust-anchor`: keycloak issuer, VCVerifier
+  service `consent-manager`), `k3s/consent-trust-anchor-components.yaml`
+  (trust-anchor chart values), `k3s/consent-provider.yaml` (APISIX
+  consent-filter plugin, image `quay.io/seamware/consent-plugin`).
+  Run: `mvn clean deploy -Pconsent`; IT:
+  `mvn clean integration-test -Ptest,consent,consent-test`.
+- IT: `it/src/test/java/.../components/Consent{Environment,StepDefinitions}.java`,
+  `it/src/test/resources/it/consent_management.feature` (tag `@consent`).
+- Docs: `doc/CONSENT_MANAGEMENT.md`, ADR `doc/adr/0008` (which supersedes
+  `0001`-`0005`) + index `doc/adr/README.md`.
+- The consent-filter plugin source is NOT in this repo; only its tag and
+  route config live here.
+
+## Data Space Eventing (ticket-97 epic)
+- Docs: `doc/eventing/architecture.md` is the non-normative "how it works"
+  (§3 events, §4 trust, §5 delivery, §6 detection, §7-§9 attribution, reaction,
+  reconciliation); the decisions are ADRs 0010-0018, not a register in it. The
+  design-phase `ticket.md`/`questions.md` were removed in ticket-106.
+- Wire contract of record: FIWARE/contract-management `api/dataspace-events.yaml`
+  (`POST`/`OPTIONS /events`, `POST /subscriptions`,
+  `DELETE /subscriptions/{subscriptionId}`), code in `org.fiware.iam.dataspace.*`.
+  It wins over `specification.md`, which wins over `architecture.md`.
+- Interop spec: `doc/eventing/specification.md`.
+- Participant side in this chart (ticket-102): CM config lives at `contract-management.dataspace.events`
+  (Micronaut tree, kebab-case, verbatim). The CM subchart renders it into its own refreshable ConfigMap
+  (no `subPath`); the umbrella never templates it. Feature needs CM ≥ 3.5.4: 3.5.3 sends
+  `scopeType=DATASPACE_MEMBERSHIP`, which the TIL rejects with 400, and runs no reconciliation.
+- TIL `POST /issuer?scope=&scopeType=` -- `scopeType` enum is `dataspace-membership`.
+- APISIX routes are a subchart list (`decentralizedIam.odrlAuthorization.apisix.routes`): the
+  umbrella cannot inject a gated route, so the events route is a documented snippet.
+- CI runs `helm unittest` without `helm dependency build`: suites can only target `templates/`.
+- Trust anchor side (ticket-106): the publisher is the `contract-management` of the
+  `consent-authority` release (DSC chart, ns `trust-anchor`, identity `did:web:dataspace-authority.org`,
+  key secret `dataspace-authority.org-tls`, OperatorCredential in secret `vc-operator-credential`).
+- CM 3.5.4 publisher gotchas: chart `notification.enabled: false` does not disable notifications (set
+  env `NOTIFICATION_ENABLED=false`, copying the OTEL `additionalEnvVars` list); the TIR watcher reads
+  the Micronaut service `services.trusted-issuers-registry` (no URL key under `tir-watcher`); CM trusts
+  `X-Userinfo`, so `/subscriptions` needs a gateway route like `/events`. Management port 9090 serves
+  `POST /events` (manual publish, returns `subscriptions` count), `GET /participants-removed`
+  (report) and `POST /refresh`; there is no reconcile trigger (it runs once after
+  `participant-removed.reconcile.initial-delay`, then every `interval`).
+- IT: `StandardStepDefinitions`' `@Before("not @consent and not @eidas")` wipes the provider TIL;
+  every new tag must be excluded there. In-cluster, `*.127.0.0.1.nip.io` resolves to Traefik (coredns).
+
+## fdsc-edc 2.x multi-dataspace (ticket-202)
+- fdsc-edc 2.x runs `controlplane-dcp` as EDC virtual participant contexts,
+  with no legacy mode (no `fdsc.participants.*` means DSP returns 404).
+  `controlplane-oid4vc` is unchanged: keep its v3 management API and
+  `/api/dsp/2025-1`.
+- The fdsc-edc chart (umbrella pins `0.7.10`, appVersion 1.8.7) has no 2.x
+  chart published, so the image is pinned through
+  `fdsc-edc.common.deployment.image.tag: "2.1.1"` -- the oldest 2.x the DSP
+  flows work on. The chart has no keys for the new properties. Set them
+  via `fdsc-edc.deployment.dcp.config.additionalProperties`: a string rendered
+  without indent, so each continuation line needs exactly 4 leading spaces. A
+  per-deployment value replaces the `common` one (mergeOverwrite).
+- Context id = participant DID, so the IdentityHub STS alias
+  `<did>-sts-client-secret` is reused. DSP: `/api/dsp/<ctx>/<profile>/...`;
+  management: `.../v5beta/participants/<ctx>/...` with an OAuth2 JWT
+  (`edc.iam.oauth2.issuer`/`jwks.url`, scopes `management-api:*`).
+- Plan and full fact list: `IMPLEMENTATION_PLAN.md`; upstream reference:
+  SEAMWARE/fdsc-edc `docs/multi-dataspace.md`.
+
+## Important Files
+- `charts/data-space-connector/Chart.yaml` -- dependency graph (current
+  version 10.24.0).
+
+- `charts/data-space-connector/values.yaml` -- ~4190-line config surface;
+  top-level sections start at these approximate line numbers:
+  `decentralizedIam` (26), `scorpio` (291), `keycloak` (420),
+  `tm-forum-api` (1441), `rainbow` (1820), `contract-management` (1911),
+  `dataSpaceConfig` (2079), `managedMongo` (2133), `marketplace` (2152),
+  `fdsc-edc` (2362), `identityhub` (2973), `tracing` (3752),
+  `opentelemetry-collector` (3878), `consent-facade` (4134),
+  `consent-owner-resolver` (4161).
+- trust-anchor chart -- in its own repo (FIWARE/trust-anchor), published to
+  `oci://quay.io/fiware/helm-charts/trust-anchor`. The build pulls it into
+  `target/charts/trust-anchor` (pom property `trust-anchor.chart.version`); the IT
+  deploys that pulled chart.
+- `charts/data-space-connector/templates/_helpers.tpl` -- shared Helm
+  partials (`dsc.labels`, `dsc.otel.*`, etc.).
+- `charts/data-space-connector/templates/identityhub-deployment.yaml` --
+  reference for how env/volumes/initContainers/OTEL agent are wired.
+- `charts/data-space-connector/templates/rainbow-deployment.yaml` --
+  simpler deployment with init container pattern.
+- `pom.xml` + `it/` -- integration test harness.
+- `doc/release-notes/10-x.md` -- follow existing format when adding entries.
+- `doc/deployment-integration/observability/README.md` -- OTEL tracing docs.
+
+## Local demo (`demo/`)
+
+The laptop demo is maintained on the `local-demo` branch on top of upstream `main`. The sections below are its working
+map. Read them before changing anything under `demo/`, the local Marketplace flow, or the k3s values it relies on, and
+update them whenever those workflows or their source-of-truth locations change.
+
+Cluster-wide pieces (cert-manager, the Mongo and Postgres operators, the demo CA secret `ca-secret`) live in the
+`operators` namespace, see `k3s/operators.yaml`.
+
+### Preserve the working tree
 
 - The repository may intentionally have uncommitted and untracked user changes. Inspect `git status --short` before
   editing and never discard, reset, or overwrite unrelated work.
@@ -31,10 +338,10 @@ supporting infrastructure into a Maven-managed k3s container.
 - `it/bin/` may contain a copied/generated test tree in a local worktree. Treat `it/src/` and the root `pom.xml`/`it/pom.xml`
   as the authoritative sources unless a task explicitly establishes otherwise.
 
-## Canonical entry points
+### Canonical entry points
 
 - Project overview and component architecture: `README.md`
-- General local deployment: `doc/deployment-integration/local-deployment/LOCAL.MD`
+- General local deployment: `doc/deployment-integration/local-deployment/LOCAL.md`
 - Laptop runner reference: `demo/README.md`
 - Canonical MacBook + Android Marketplace walkthrough: `demo/MARKETPLACE_RUNBOOK.md`
 - Marketplace component details: `doc/MARKETPLACE_INTEGRATION.md`
@@ -45,7 +352,7 @@ supporting infrastructure into a Maven-managed k3s container.
 - Shared Marketplace test implementation: `it/src/test/java/org/fiware/dataspace/it/components/StandardStepDefinitions.java`
 - Energy Insights catalog policy template: `it/src/test/resources/policies/energy-insights-portal.json`
 
-## Source and build map
+### Source and build map
 
 - `charts/data-space-connector/Chart.yaml` pins the umbrella dependencies; `charts/data-space-connector/values.yaml`
   documents their defaults. Local participant-specific behavior generally belongs in `k3s/*.yaml`, not in a generated
@@ -62,7 +369,7 @@ supporting infrastructure into a Maven-managed k3s container.
 - Helm dependency archives, rendered manifests, downloaded inputs, compiled Java, and kubeconfigs under Maven target
   directories are disposable outputs. Make changes in their source chart/values/POM/test resource instead.
 
-## Local demo lifecycle
+### Local demo lifecycle
 
 Required baseline: Docker Engine 27+ with at least 16 GiB assigned (24 GiB preferred), JDK 17, Maven 3.6.3+,
 kubectl 1.31+, internet access, and at least 10 GiB free disk (20 GiB preferred). Marketplace helpers additionally need
@@ -96,7 +403,7 @@ For direct diagnostics, always pass the repository kubeconfig explicitly, for ex
 kubectl --kubeconfig it/target/k3s.yaml get pods --all-namespaces
 ```
 
-## Local networking and certificates
+### Local networking and certificates
 
 - The interactive Marketplace and Wallet callback flow uses Squid at `127.0.0.1:8888`.
 - Use portless URLs through that proxy, especially:
@@ -113,7 +420,7 @@ kubectl --kubeconfig it/target/k3s.yaml get pods --all-namespaces
 - Do not print Wallet credentials, authorization codes, bearer tokens, private keys, or full JWTs in logs or terminal
   diagnostics.
 
-## Marketplace readiness and Energy Insights demonstration
+### Marketplace readiness and Energy Insights demonstration
 
 The current concrete purchase-gated example is the Energy Insights portal:
 
@@ -149,7 +456,7 @@ The buyer credential is a holder-bound `LegalPersonCredential` with roles target
 Marketplace checkout and Energy Insights access. Issuer and login QRs are short-lived; generate a fresh QR after a
 failure or timeout.
 
-## How purchase-gated access works
+### How purchase-gated access works
 
 Keep authentication, authorization, and commerce distinct:
 
@@ -181,7 +488,7 @@ The intended product experience should be two-tiered:
 This repository does not yet provide a generic producer-facing service-onboarding control plane. The deterministic
 Cucumber seed currently performs that missing enrichment for the demo.
 
-## Entitlement-bearing Marketplace products
+### Entitlement-bearing Marketplace products
 
 The reusable product builder is `createProductSpecWithPolicy(...)` in `StandardStepDefinitions.java`. It creates a
 launched Product Specification with four characteristics:
@@ -250,10 +557,11 @@ policy/health/data-route checks, and an end-to-end 403 -> completed order -> 200
 fixtures, and there is no `@After` cleanup, so the newly created catalog state deliberately remains for the UI. Identify
 offerings by exact name, not list position.
 
-## Energy Insights portal implementation
+### Energy Insights portal implementation
 
 `demo/mockservice/` is a dependency-free Node 22 application packaged as a standalone Helm chart. Maven renders it
-into the normal k3s manifest tree through the `template-energy-insights-portal` executions in `pom.xml` and `it/pom.xml`.
+into `rendered/participants/energy-insights` through the `template-energy-insights-portal` execution in `pom.xml`, and
+`apply-participants` deploys it. The `helm-install` profile (`k3s/deploy.sh`) does not deploy it.
 Its source is mounted through a ConfigMap into `node:22-alpine`; there is no npm install or custom image build.
 
 Important routes:
@@ -284,7 +592,7 @@ For another visible portal, reuse this backend-for-frontend pattern: keep the UI
 server-side, retain the token in a server-side session, and fetch only the protected data through APISIX. Do not expose
 the protected backend through a second public ingress that bypasses the gateway.
 
-## Adding another arbitrary protected service
+### Adding another arbitrary protected service
 
 For the least disruptive local demo, reuse `client_id=data-service`, scope `legal`,
 `LegalPersonCredential`/`READER`, and the existing `mp-data-service` APISIX host. The one-time onboarding work is:
@@ -306,7 +614,7 @@ verifier/DCQL, trust, and TIL configuration.
 
 When an in-cluster caller reaches APISIX by Kubernetes service name, it must still send the configured virtual `Host`.
 
-## Known demo behavior and diagnostics
+### Known demo behavior and diagnostics
 
 - Policy propagation from Contract Management to PAP/OPA is asynchronous; poll with a bounded timeout.
 - Duplicate Marketplace completion notifications can cause duplicate equivalent PAP entries and a later duplicate-UID
@@ -331,7 +639,7 @@ Useful checks:
 ./demo/local-demo.sh logs provider deployment/contract-management
 ```
 
-## Validation expectations
+### Validation expectations
 
 Run checks proportional to the files changed. Common commands are:
 
@@ -354,7 +662,7 @@ mvn -pl it integration-test -Plocal-test \
   -Dcucumber.features="file:$(pwd)/it/src/test/resources/it/local_marketplace.feature"
 ```
 
-## Editing conventions for this repository
+### Editing conventions for this repository
 
 - Keep the demo shell scripts compatible with Bash 3.2 shipped by macOS.
 - Keep secrets and bearer material out of logs, test failure messages, browser HTML, and command output.

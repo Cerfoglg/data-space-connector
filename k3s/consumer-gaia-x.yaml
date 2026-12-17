@@ -29,9 +29,15 @@ decentralizedIam:
     apisix:
       enabled: false
 keycloak:
+  # own user instead of the chart's default `postgres` (local and test environments)
+  database:
+    username: keycloak
+    existingSecret: keycloak.postgres.credentials.postgresql.acid.zalan.do
   ingress:
     enabled: true
     annotations:
+      # without this traefik creates no HTTPS router and every https:// call 404s
+      traefik.ingress.kubernetes.io/router.tls: "true"
       cert-manager.io/cluster-issuer: "selfsigned-issuer"
       cert-manager.io/private-key-algorithm: "ECDSA"
       cert-manager.io/alt-names: "keycloak-consumer.127.0.0.1.nip.io"
@@ -108,8 +114,10 @@ keycloak:
         - name: did-material
           mountPath: /did-material
   extraVolumeMounts:
+    # Since KC 26.6.4 the java-keystore realm key provider only reads keystores from
+    # ${kc.home.dir}/data/<realm-name>, so the directory name must match `realm.name`.
     - name: did-material
-      mountPath: /did-material
+      mountPath: /opt/keycloak/data/test-realm
     - name: did-material
       mountPath: "/etc/env"
       readOnly: true
@@ -144,14 +152,21 @@ keycloak:
           name: keystore-password
           key: password
   signingKey:
-    storePath: /did-material/cert.pfx
+    storePath: /opt/keycloak/data/test-realm/cert.pfx
     storePassword: "${STORE_PASS}"
     keyAlias: didPrivateKey
     keyPassword: "${STORE_PASS}"
     did: did:web:fancy-marketplace.biz
     keyAlgorithm: ES256
   realm:
-    frontendUrl: https://keycloak-consumer.127.0.0.1.nip.io:8080
+    # local and test environments only: the integration tests and doc/scripts/get_credential.sh
+    # log in with the password grant, which the chart leaves off
+    defaultClients:
+      account-console:
+        directAccessGrantsEnabled: true
+    # no port: 8080 is the http port, so an https frontendUrl carrying it makes every URL
+    # keycloak advertises - issuer, credential offer, oid4vc endpoints - unreachable
+    frontendUrl: https://keycloak-consumer.127.0.0.1.nip.io
     import: true
     name: test-realm
     clientRoles: |
@@ -335,11 +350,18 @@ registration:
   enabled: true
   configMap: consumer-til-registration
   til: http://trusted-issuers-list.provider.svc.cluster.local:8080
-  did: did:web:fancy-marketplace.biz
-  credentialTypes:
-    - UserCredential
+  issuer:
+    - did: did:web:fancy-marketplace.biz
+      credentialTypes:
+        - UserCredential
 did:
   enabled: true
+  # with certPath did-helper writes nothing, so it runs on a read-only root filesystem
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
   config:
     server:
       hostUrl: "http://fancy-marketplace.biz"

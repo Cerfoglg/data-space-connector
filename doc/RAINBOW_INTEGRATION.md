@@ -23,7 +23,9 @@ In order to be compatible with other connectors, the FIWARE Data Space Connector
 
 In order to access a Service by using the Transfer Process Protocol, the following steps need to be taken:
 
-> :warning: The example calls are using the [local deployment](./deployment-integration/local-deployment/LOCAL.MD). Make sure its running before trying them out.
+!!! warning
+
+    The example calls are using the [local deployment](./deployment-integration/local-deployment/LOCAL.md). Make sure its running before trying them out.
 
 ### Preparation
 
@@ -600,7 +602,11 @@ Consumer:
 
 Get client key as jwk
 ```shell
-export JWK=$(./doc/scripts/get-private-jwk-from-k8s-secret.sh consumer fancy-marketplace.biz-tls); echo $JWK
+export SHARED_DIR=$(mktemp -d)
+kubectl get secret fancy-marketplace.biz-tls -n consumer -o jsonpath='{.data.tls\.key}' | base64 -d > ${SHARED_DIR}/identity.pem
+IDENTITY_KEY_FILE=${SHARED_DIR}/identity.pem IDENTITY_KEY_ALGORITHM=EC KEY_ID=did:web:fancy-marketplace.biz#key-1 \
+  sh ./charts/data-space-connector/scripts/derive-key.sh
+export JWK=$(cat ${SHARED_DIR}/private.jwk); echo $JWK
 ```
 
 Create key in vault:
@@ -613,16 +619,15 @@ curl -X POST 'http://vault-mp-operations.127.0.0.1.nip.io:8080/v1/secret/data/ke
 ```shell
 export PUBLIC_JWK=$(echo $JWK | jq 'del(.d)' | jq '. += {"kid":"did:web:fancy-marketplace.biz#key-1"}')
 export DATA=$(echo '{
-      "role": ["admin"],
       "serviceEndpoints": [
           {
             "type": "CredentialService",
-            "serviceEndpoint": "http://identityhub-fancy-marketplace.127.0.0.1.nip.io/api/credentials/v1/participants/ZGlkOndlYjpmYW5jeS1tYXJrZXRwbGFjZS5iaXo",
+            "serviceEndpoint": "http://identityhub-fancy-marketplace.127.0.0.1.nip.io/api/credentials/v1/participants/did%3Aweb%3Afancy-marketplace.biz",
             "id": "credential-service"
           }
         ],
       "active": true,
-      "participantId": "did:web:fancy-marketplace.biz",
+      "participantContextId": "did:web:fancy-marketplace.biz",
       "did": "did:web:fancy-marketplace.biz",
       "key": {
         "keyId": "did:web:fancy-marketplace.biz#key-1",
@@ -633,7 +638,7 @@ export DATA=$(echo '{
 
 export DATA_RAW=$(echo "${DATA}" | jq --argjson pem "$PUBLIC_JWK" '.key.publicKeyJwk = $pem'); echo $DATA_RAW | jq .
 curl -X POST \
-  'http://identityhub-management-fancy-marketplace.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants' \
+  'http://identityhub-management-fancy-marketplace.127.0.0.1.nip.io:8080/api/identity/v1beta/participants' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \
@@ -644,7 +649,11 @@ Provider:
 
 Get client key as jwk
 ```shell
-export JWK=$(./doc/scripts/get-private-jwk-from-k8s-secret.sh provider mp-operations.org-tls); echo $JWK
+export SHARED_DIR=$(mktemp -d)
+kubectl get secret mp-operations.org-tls -n provider -o jsonpath='{.data.tls\.key}' | base64 -d > ${SHARED_DIR}/identity.pem
+IDENTITY_KEY_FILE=${SHARED_DIR}/identity.pem IDENTITY_KEY_ALGORITHM=EC KEY_ID=did:web:mp-operations.org#key-1 \
+  sh ./charts/data-space-connector/scripts/derive-key.sh
+export JWK=$(cat ${SHARED_DIR}/private.jwk); echo $JWK
 ```
 
 Create key in vault:
@@ -658,16 +667,15 @@ curl -X POST 'http://localhost:8200/v1/secret/data/key-1' \
 ```shell
 export PUBLIC_JWK=$(echo $JWK | jq 'del(.d)' | jq '. += {"kid":"did:web:mp-operations.org#key-1"}')
 export DATA=$(echo '{
-      "role": ["admin"],
       "serviceEndpoints": [
           {
             "type": "CredentialService",
-            "serviceEndpoint": "http://identityhub-mp-operations.127.0.0.1.nip.io/api/credentials/v1/participants/ZGlkOndlYjptcC1vcGVyYXRpb25zLm9yZw",
+            "serviceEndpoint": "http://identityhub-mp-operations.127.0.0.1.nip.io/api/credentials/v1/participants/did%3Aweb%3Amp-operations.org",
             "id": "credential-service"
           }
         ],
       "active": true,
-      "participantId": "did:web:mp-operations.org",
+      "participantContextId": "did:web:mp-operations.org",
       "did": "did:web:mp-operations.org",
       "key": {
         "keyId": "did:web:mp-operations.org#key-1",
@@ -678,7 +686,7 @@ export DATA=$(echo '{
 
 export DATA_RAW=$(echo "${DATA}" | jq --argjson pem "$PUBLIC_JWK" '.key.publicKeyJwk = $pem'); echo $DATA_RAW | jq .
 curl -X POST \
-  'http://identityhub-management-mp-operations.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants' \
+  'http://identityhub-management-mp-operations.127.0.0.1.nip.io:8080/api/identity/v1beta/participants' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \
@@ -699,7 +707,7 @@ Put credential:
 
 ```shell
 curl  -X POST \
-  'http://identityhub-management-fancy-marketplace.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants/ZGlkOndlYjpmYW5jeS1tYXJrZXRwbGFjZS5iaXo/credentials' \
+  'http://identityhub-management-fancy-marketplace.127.0.0.1.nip.io:8080/api/identity/v1beta/participants/did%3Aweb%3Afancy-marketplace.biz/credentials' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \
@@ -752,7 +760,7 @@ Put credential:
 
 ```shell
 curl  -X POST \
-  'http://identityhub-management-mp-operations.127.0.0.1.nip.io:8080/api/identity/v1alpha/participants/ZGlkOndlYjptcC1vcGVyYXRpb25zLm9yZw/credentials' \
+  'http://identityhub-management-mp-operations.127.0.0.1.nip.io:8080/api/identity/v1beta/participants/did%3Aweb%3Amp-operations.org/credentials' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \

@@ -18,7 +18,7 @@ In order to be compatible with other connectors, the FIWARE Data Space Connector
     * provides two flavors:
       * OID4VC - uses the [OpenID for Verifiable Credentials Protocols](https://openid.net/sg/openid4vc/) for authentication between connectors
       * DCP - uses the [Decentralized Claims Protocol](https://eclipse-dataspace-dcp.github.io/decentralized-claims-protocol/v1.0.1/) for authentication between connectors
-* Identity Hub - implementation of the EDC-Identity Services, currently using the [Tractus-X IdentityHub](github.com/eclipse-tractusx/tractusx-identityhub)
+* Identity Hub - implementation of the EDC-Identity Services, currently using the [Tractus-X IdentityHub](https://github.com/eclipse-tractusx/tractusx-identityhub)
 
 ### Authentication via OID4VP
 
@@ -88,34 +88,95 @@ To run the local setup:
   mvn clean deploy -Plocal,dsp
 ```
 
-The following steps will show how to create a ProductOffering throught the TMForum-APIs, buy access to it via TMForum, DSP+OID4VP and DSP+DCP and access the purchased data-service through all 3 methods. It requires a proper setup of Consumer and Provider identities as expected for the DCP, which also works for OID4VP.
+The following steps will show how to create a ProductOffering throught the TMForum-APIs, buy access to it via TMForum, DSP+OID4VP and DSP+DCP and access the purchased data-service through all 3 methods. It requires a proper setup of Consumer and Provider identities as expected for the DCP, which also works for OID4VP. In this scenario the deploy above already did that: `k3s/dsp-provider.yaml` and `k3s/dsp-consumer.yaml` enable `identityhub.bootstrap` and `identityhub.credentialSync`, so both participants come up registered and credentialed, and the identity sections below are a walk-through of what the chart ran rather than steps that still have to be performed.
 
+
+### Provisioning the participant identities
+
+Both participants need their identity and key-material registered in the identityhub before any
+DCP-based DSP interaction can happen. There are two ways to do that.
+
+**The chart can do it.** `identityhub.bootstrap` runs exactly the steps described below, in-cluster
+and idempotently, on install and on every upgrade: it derives the JWK from the identity key, writes
+it to Vault, repairs the identityhub super-user credential, registers the participant context with
+its CredentialService endpoint, provisions the STS client secret and inserts the credential into the
+identityhub's credential store. That is the recommended path for anything other than a throwaway
+deployment, and it is described in
+[the production guide](./deployment-integration/production/VAULT.md#participant-bootstrap).
+
+Two things it does that are easy to miss when doing this by hand:
+
+* The STS client secret is chosen rather than read from the participant-creation response. The
+  identityhub reveals its generated secret only once, so with a dev-mode Vault any restart loses it
+  and the next attempt gets a 409 with the value gone for good - which surfaces as
+  `Failed to fetch client secret from the vault with alias: ...`. Neither side stores the secret
+  itself, only an alias to compare against, so choosing it is what makes the setup repeatable.
+* It is written under two spellings of the alias. EDC's Vault client URL-encodes the alias and the
+  HTTP layer then encodes the `%` again, so a lookup for `did:web:x-sts-client-secret` actually
+  resolves the key literally named `did%3Aweb%3Ax-sts-client-secret`.
+
+The participant context registered in the identityhub and the participant context of the DCP
+controlplane share one id, the DID. The controlplane's STS client reads its secret from the vault
+alias `<DID>-sts-client-secret` written here, see
+[Multi-dataspace operation](./MULTI_DATASPACE.md#participant-contexts-and-profiles).
+
+**The manual procedure** is below, and it is what to reach for when debugging, or when adding a
+second identity to a connector the chart already bootstrapped (see
+[Multi-dataspace operation](./MULTI_DATASPACE.md#flow-5---a-second-identity-by-hand)). It runs the
+very same scripts, from a workstation instead of from a Job, so the two paths cannot drift apart. (The integration tests are a third thing: they reimplement the steps in Java, in
+`it/src/test/java/.../IdentityHubHelper.java`, because they assert on the intermediate values.)
 
 ### Setup the consumer
 
 The consumer-identity and key-material needs to be registered in the identityhub, in order to participate in DCP-based DSP interactions. Since all OID4VC base flows do not rely on any propriatary extensions to the did-standard, they can also work with that.
 
-1. Get the private key(managed by cert-manager, used for signing the certificates) as JWK(to allow signing tokens in the Secure Token Service):
+The scripts are the ones the chart runs in-cluster - `charts/data-space-connector/scripts/` - so
+there is a single copy of this procedure rather than a shell version and a Kubernetes version that
+drift apart. They take their configuration from environment variables, which is all the Job does
+too.
+
+1. Point curl at the local proxy and the cluster CA, and open the identityhub's readiness port. Only
+   `/api/identity/*` and `/api/credentials/*` are exposed through the ingress, and the scripts wait
+   on `/api/check/readiness`:
+
 ```shell
-export CONSUMER_JWK=$(./doc/scripts/get-private-jwk-from-k8s-secret.sh consumer fancy-marketplace.biz-tls); echo $CONSUMER_JWK
+kubectl get secret ca-secret -n operators -o jsonpath='{.data.tls\.crt}' | base64 -d > local-ca.crt
+export https_proxy=localhost:8888
+export CURL_CA_BUNDLE=./local-ca.crt
+kubectl port-forward -n consumer svc/identityhub-service 8081:8081 &
 ```
 
-2. Insert the key into Vault:
+2. Derive the JWK pair from the identity key that cert-manager manages:
+
 ```shell
-curl -k -X POST -x localhost:8888 'https://vault-fancy-marketplace.127.0.0.1.nip.io/v1/secret/data/key-1' \
-  --header 'X-Vault-Token: root' \
-  --data "$(jq -n --arg content "$CONSUMER_JWK" '{data:{content:$content}}')"
+export SCRIPT_DIR=./charts/data-space-connector/scripts
+export SHARED_DIR=$(mktemp -d)
+export DID=did:web:fancy-marketplace.biz
+export KEY_ALIAS=key-1
+export KEY_ID=${DID}#${KEY_ALIAS}
+
+kubectl get secret fancy-marketplace.biz-tls -n consumer -o jsonpath='{.data.tls\.key}' | base64 -d > ${SHARED_DIR}/identity.pem
+export IDENTITY_KEY_FILE=${SHARED_DIR}/identity.pem
+export IDENTITY_KEY_ALGORITHM=EC
+
+sh ${SCRIPT_DIR}/derive-key.sh
 ```
 
-3. Insert the participants identity and public key into identity hub.
+3. Store the key in Vault and register the participant context. This also repairs the identityhub
+   super-user credential and provisions the STS client secret, both of which the manual procedure
+   used to leave to chance; every step is idempotent, so re-running it is safe:
+
 ```shell
-export CONSUMER_PARTICIPANT=$(./doc/scripts/get-participant-create.sh "${CONSUMER_JWK}" did:web:fancy-marketplace.biz "https://identityhub-fancy-marketplace.127.0.0.1.nip.io" "key-1"); echo ${CONSUMER_PARTICIPANT} | jq .
-curl -k -x localhost:8888 -X POST \
-  'https://identityhub-management-fancy-marketplace.127.0.0.1.nip.io/api/identity/v1alpha/participants' \
-  --header 'Accept: */*' \
-  --header 'x-api-key: c3VwZXItdXNlcg==.random' \
-  --header 'Content-Type: application/json' \
-  --data "${CONSUMER_PARTICIPANT}"
+export VAULT_ADDR=https://vault-fancy-marketplace.127.0.0.1.nip.io
+export VAULT_TOKEN=root
+export IDENTITY_API=https://identityhub-management-fancy-marketplace.127.0.0.1.nip.io/api/identity/v1beta
+export CREDENTIAL_SERVICE_URL=https://identityhub-fancy-marketplace.127.0.0.1.nip.io
+export READINESS_URL=http://localhost:8081/api/check/readiness
+export SUPERUSER_ID=super-user
+export API_KEY=random
+export STS_CLIENT_SECRET=$(openssl rand -hex 16)
+
+sh ${SCRIPT_DIR}/register.sh
 ```
 
 4. Check that the identity(e.g. did-document) is available:
@@ -125,29 +186,55 @@ curl -x localhost:8888 https://fancy-marketplace.biz/.well-known/did.json -k | j
 
 ### Setup the provider
 
-The provider indentity has to be prepared exactly the same way:
+The provider indentity has to be prepared exactly the same way, against its own namespace and hostnames.
 
-1. Get the private key(managed by cert-manager, used for signing the certificates) as JWK(to allow signing tokens in the Secure Token Service):
+The scripts are the ones the chart runs in-cluster - `charts/data-space-connector/scripts/` - so
+there is a single copy of this procedure rather than a shell version and a Kubernetes version that
+drift apart. They take their configuration from environment variables, which is all the Job does
+too.
+
+1. Point curl at the local proxy and the cluster CA, and open the identityhub's readiness port. Only
+   `/api/identity/*` and `/api/credentials/*` are exposed through the ingress, and the scripts wait
+   on `/api/check/readiness`:
+
 ```shell
-export PROVIDER_JWK=$(./doc/scripts/get-private-jwk-from-k8s-secret.sh provider mp-operations.org-tls); echo $PROVIDER_JWK
+kubectl get secret ca-secret -n operators -o jsonpath='{.data.tls\.crt}' | base64 -d > local-ca.crt
+export https_proxy=localhost:8888
+export CURL_CA_BUNDLE=./local-ca.crt
+kubectl port-forward -n provider svc/identityhub-service 8081:8081 &
 ```
 
-2. Insert the key into Vault:
+2. Derive the JWK pair from the identity key that cert-manager manages:
+
 ```shell
-curl -x localhost:8888 -k -X POST 'https://vault-mp-operations.127.0.0.1.nip.io/v1/secret/data/key-1' \
-  --header 'X-Vault-Token: root' \
-  --data "$(jq -n --arg content "$PROVIDER_JWK" '{data:{content:$content}}')"
+export SCRIPT_DIR=./charts/data-space-connector/scripts
+export SHARED_DIR=$(mktemp -d)
+export DID=did:web:mp-operations.org
+export KEY_ALIAS=key-1
+export KEY_ID=${DID}#${KEY_ALIAS}
+
+kubectl get secret mp-operations.org-tls -n provider -o jsonpath='{.data.tls\.key}' | base64 -d > ${SHARED_DIR}/identity.pem
+export IDENTITY_KEY_FILE=${SHARED_DIR}/identity.pem
+export IDENTITY_KEY_ALGORITHM=EC
+
+sh ${SCRIPT_DIR}/derive-key.sh
 ```
 
-3. Insert the participants identity and public key into identity hub.
+3. Store the key in Vault and register the participant context. This also repairs the identityhub
+   super-user credential and provisions the STS client secret, both of which the manual procedure
+   used to leave to chance; every step is idempotent, so re-running it is safe:
+
 ```shell
-export PROVIDER_PARTICIPANT=$(./doc/scripts/get-participant-create.sh "${PROVIDER_JWK}" "did:web:mp-operations.org" "https://identityhub-mp-operations.127.0.0.1.nip.io" "key-1"); echo ${PROVIDER_PARTICIPANT} | jq .
-curl -x localhost:8888 -k -X POST \
-  'https://identityhub-management-mp-operations.127.0.0.1.nip.io/api/identity/v1alpha/participants' \
-  --header 'Accept: */*' \
-  --header 'x-api-key: c3VwZXItdXNlcg==.random' \
-  --header 'Content-Type: application/json' \
-  --data "${PROVIDER_PARTICIPANT}"
+export VAULT_ADDR=https://vault-mp-operations.127.0.0.1.nip.io
+export VAULT_TOKEN=root
+export IDENTITY_API=https://identityhub-management-mp-operations.127.0.0.1.nip.io/api/identity/v1beta
+export CREDENTIAL_SERVICE_URL=https://identityhub-mp-operations.127.0.0.1.nip.io
+export READINESS_URL=http://localhost:8081/api/check/readiness
+export SUPERUSER_ID=super-user
+export API_KEY=random
+export STS_CLIENT_SECRET=$(openssl rand -hex 16)
+
+sh ${SCRIPT_DIR}/register.sh
 ```
 
 4. Check that the identity(e.g. did-document) is available:
@@ -158,7 +245,25 @@ curl -x localhost:8888 https://mp-operations.org/.well-known/did.json -k | jq .
 ### Issue membership-credentials
 
 The demo deployment of the DSP is configured to require every participant to identify itself with a "MembershipCredential". In most use-cases, this credential will be issued by a central data-space authority. In order to keep the local deployment at managable size, we allow self-issuance of such credentials.
-The OID4VC based flows are automatically configured to get such credential in the local deployment, thus the Credential only needs to be issued for usage in DCP-based flows. The deployed [Tractus-X Identityhub](https://github.com/eclipse-tractusx/tractusx-identityhub) supports integration with compliant [Issuer Services](https://eclipse-dataspace-dcp.github.io/decentralized-claims-protocol/v1.0.1/#credential-issuance-protocol). However, we are reusing the [default issuer](./deployment-integration/local-deployment/LOCAL.MD#credentials-issuance-at-the-consumer) from the FIWARE Data Space Connector and insert the credential manually into the identity hub:
+The OID4VC based flows are automatically configured to get such credential in the local deployment, thus the Credential only needs to be issued for usage in DCP-based flows. The deployed [Tractus-X Identityhub](https://github.com/eclipse-tractusx/tractusx-identityhub) supports integration with compliant [Issuer Services](https://eclipse-dataspace-dcp.github.io/decentralized-claims-protocol/v1.0.1/#credential-issuance-protocol). However, we are reusing the [default issuer](./deployment-integration/local-deployment/LOCAL.md#credentials-issuance-at-the-consumer) from the FIWARE Data Space Connector and insert the credential manually into the identity hub:
+
+!!! warning
+
+    A credential inserted this way is a **copy**, and nothing in the steps below keeps it in
+    step with the one the issuer renews, so once it expires every DCP exchange starts failing with
+    nothing having changed in the cluster. Set `identityhub.credentialSync.enabled` and the chart
+    renders a sidecar in the identityhub pod that mirrors the Secret the vc-operator maintains, on
+    issuance and on every renewal - which makes the manual steps below a one-off illustration rather
+    than something to run. The sidecar only writes into a participant context that already exists, so
+    it goes together with `identityhub.bootstrap.enabled`; enabled on its own it just reports a 404
+    for the participant on every cycle.
+
+    Note what this is *not*: the identityhub can fetch credentials by itself. It ships
+    `credential-watchdog`, which re-requests an expiring credential, and the
+    `POST /participants/{id}/credentials/request` endpoint that starts one. What the local deployment
+    lacks is a DCP-compliant [Issuer Service](https://eclipse-dataspace-dcp.github.io/decentralized-claims-protocol/v1.0.1/#credential-issuance-protocol)
+    to ask - the default issuer here speaks OID4VCI - which is why the credential arrives out of band
+    and the watchdog is off by default (`identityhub.credentialWatchdog.checkPeriodSeconds: 0`).
 
 #### Consumer
 
@@ -171,7 +276,7 @@ export CONSUMER_CREDENTIAL_CONTENT=$(./doc/scripts/get-payload-from-jwt.sh "${CO
 2. Insert the credential into the identity hub:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://identityhub-management-fancy-marketplace.127.0.0.1.nip.io/api/identity/v1alpha/participants/ZGlkOndlYjpmYW5jeS1tYXJrZXRwbGFjZS5iaXo/credentials' \
+  'https://identityhub-management-fancy-marketplace.127.0.0.1.nip.io/api/identity/v1beta/participants/did%3Aweb%3Afancy-marketplace.biz/credentials' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \
@@ -198,7 +303,7 @@ export PROVIDER_CREDENTIAL_CONTENT=$(./doc/scripts/get-payload-from-jwt.sh "${PR
 2. Insert the credential into the identity hub:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://identityhub-management-mp-operations.127.0.0.1.nip.io/api/identity/v1alpha/participants/ZGlkOndlYjptcC1vcGVyYXRpb25zLm9yZw/credentials' \
+  'https://identityhub-management-mp-operations.127.0.0.1.nip.io/api/identity/v1beta/participants/did%3Aweb%3Amp-operations.org/credentials' \
   --header 'Accept: */*' \
   --header 'x-api-key: c3VwZXItdXNlcg==.random' \
   --header 'Content-Type: application/json' \
@@ -297,7 +402,7 @@ export PRODUCT_SPEC_ID=$(curl -k -x localhost:8888 -X 'POST' \
                    "description": "Endpoint, that the service can be negotiated at via DCP.",
                    "valueType":"endpointUrl",
                    "productSpecCharacteristicValue": [{
-                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
                       "isDefault": true
                    }]
                },{
@@ -486,10 +591,12 @@ export PRODUCT_SPEC_ID=$(curl -k -x localhost:8888 -X 'POST' \
     }' | jq '.id' -r); echo ${PRODUCT_SPEC_ID}
 ```
 
-> **On `transferType` / `HttpData-PULL`.** The catalog distribution `transferType` is
-> configurable through the `transferType` product-spec characteristic, but the current
-> implementation only supports `HttpData-PULL`. When the characteristic is omitted,
-> `HttpData-PULL` is used as the default.
+!!! note
+
+    **On `transferType` / `HttpData-PULL`.** The catalog distribution `transferType` is
+    configurable through the `transferType` product-spec characteristic, but the current
+    implementation only supports `HttpData-PULL`. When the characteristic is omitted,
+    `HttpData-PULL` is used as the default.
 
 4. Create the coresponding offering. It includes the policies required to make it accessible through DSP:
 ```shell
@@ -567,7 +674,9 @@ curl -k -x localhost:8888 -X 'POST' \
 
 #### Using the BAE Marketplace
 
-> :warning: The BAE Marketplace is not enabled in the deployment used for these tests, in order to keep the deployment minimal. The steps below are provided for reference only; in this environment, use the TMForum API approach described in the previous section.
+!!! warning
+
+    The BAE Marketplace is not enabled in the deployment used for these tests, in order to keep the deployment minimal. The steps below are provided for reference only; in this environment, use the TMForum API approach described in the previous section.
 
 To be able to use the BAE Marketplace for creating DSP-compatible products and offerings, that Marketplace must have been deployed with the configuration required to support the creation of offerings with the characteristics needed for DSP integration (see the [documentation on deployment configuration by role](https://github.com/FIWARE/data-space-connector/blob/main/doc/deployment-integration/roles/README.md) for more information).
 
@@ -763,7 +872,9 @@ odrlPap.policy.additionalContextsPath=/etc/edc/additional-contexts.json
 
 After JSON-LD expand-then-compact, a permission with `"action": "use"` will be compacted to `"action": "dspace:use"`, allowing the PAP to map it to the correct Rego rule via `mapping.json`.
 
-> **Important**: `"odrl": null` is required in the scoped context. Without it, both prefixes map to the same namespace IRI and the compactor may still choose `odrl`. `"@type": "@id"` is also required for prefix compaction to apply to the values.
+!!! important
+
+    `"odrl": null` is required in the scoped context. Without it, both prefixes map to the same namespace IRI and the compactor may still choose `odrl`. `"@type": "@id"` is also required for prefix compaction to apply to the values.
 
 For more details on the JSON-LD scoped context mechanism, see the [FDSC-EDC additional contexts documentation](https://github.com/SEAMWARE/fdsc-edc/blob/ticket-36/work/policy-extension/additional-contexts.md).
 
@@ -837,69 +948,96 @@ To acquire the offering through the BAE Marketplace, you need to access the mark
 
 The same product now can be negotiated through the Dataspace Protocol. The interactions will be controlled through the management API of the FDSC-EDC Controlplane, authentication is done by the connector's and cannot be related to the actual actor.
 
-#### DCP
+#### DCP walkthrough
 
-> :bulb: **Automated walk-through.** The manual steps below (catalog → contract
-> negotiation → transfer process → EDR) can be run end-to-end with the helper
-> script [`dsp-consume.sh`](./scripts/dsp-consume.sh). It requests the catalog,
-> lets you pick a dataset and offer, polls the negotiation until `FINALIZED`,
-> optionally starts the transfer, polls it until `STARTED`, and finally prints
-> the data endpoint and access token.
->
-> The script talks to the consumer EDC management API directly (no proxy, TLS
-> verification on), so expose it via a port-forward first:
->
-> ```shell
-> kubectl port-forward svc/consumer-fdsc-edc-dcp 8085:8085
-> ```
->
-> Then run it with the provider DSP endpoint, the local management base and the
-> provider DID:
->
-> ```shell
-> ./doc/scripts/dsp-consume.sh \
->   https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1 \
->   http://localhost:8085/api/v1/management/v3 \
->   did:web:mp-operations.org
-> ```
->
-> Run `./doc/scripts/dsp-consume.sh --help` for the full argument and environment
-> reference (transfer type, protocol, poll timeout/interval). The steps below
-> document the same flow performed by hand.
+Since chart 10.23.0 the DCP controlplane runs fdsc-edc 2.x: every management call goes to the v5beta
+API of one participant context, `<management path>/v5beta/participants/<context id>/...`, and
+carries an OAuth2 token with the `management-api:*` scopes. The context id is the participant's DID.
+The DSP address of the provider names its context and a [profile](./MULTI_DATASPACE.md), and
+`protocol` in the request bodies is that profile's name. A connector that takes part in several
+dataspaces is described in [Multi-dataspace operation](./MULTI_DATASPACE.md).
+
+In the local setup the consumer's Keycloak has the client-credentials client `edc-management`, whose
+tokens carry all three scopes. Fetch a token (it expires after a few minutes; repeat this when calls
+return 401) and set the consumer context's management base:
+
+```shell
+export MANAGEMENT_API=https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v5beta/participants/did:web:fancy-marketplace.biz
+export MANAGEMENT_TOKEN=$(curl -k -x localhost:8888 -s -X POST \
+  'https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/protocol/openid-connect/token' \
+  --data grant_type=client_credentials \
+  --data client_id=edc-management \
+  --data client_secret=edc-management-client-secret | jq -r .access_token); echo ${MANAGEMENT_TOKEN}
+```
+
+!!! tip
+
+    **Automated walk-through.** The manual steps below (catalog → contract
+    negotiation → transfer process → EDR) can be run end-to-end with the helper
+    script [`dsp-consume.sh`](./scripts/dsp-consume.sh). It requests the catalog,
+    lets you pick a dataset and offer, polls the negotiation until `FINALIZED`,
+    optionally starts the transfer, polls it until `STARTED`, and finally prints
+    the data endpoint and access token.
+
+    The script talks to the consumer EDC management API directly (no proxy, TLS
+    verification on), so expose it via a port-forward first:
+
+    ```shell
+    kubectl port-forward svc/consumer-fdsc-edc-dcp 8085:8085
+    ```
+
+    Then run it with the provider DSP endpoint, the local management base of the
+    consumer context and the provider DID, passing the token from above:
+
+    ```shell
+    MANAGEMENT_TOKEN=${MANAGEMENT_TOKEN} ./doc/scripts/dsp-consume.sh \
+      https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1 \
+      http://localhost:8085/api/v1/management/v5beta/participants/did:web:fancy-marketplace.biz \
+      did:web:mp-operations.org
+    ```
+
+    Run `./doc/scripts/dsp-consume.sh --help` for the full argument and environment
+    reference (management token, transfer type, profile, poll timeout/interval). The steps below
+    document the same flow performed by hand.
 
 1. Read the catalog:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/catalog/request' \
+  "${MANAGEMENT_API}/catalog/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
         "@context": [
-            "https://w3id.org/edc/connector/management/v0.0.1"
+            "https://w3id.org/edc/connector/management/v2"
         ],
-        "@type": "CatalogRequestMessage",
-        "protocol": "dataspace-protocol-http:2025-1",
+        "@type": "CatalogRequest",
+        "protocol": "http-dsp-profile-2025-1",
         "counterPartyId": "did:web:mp-operations.org",
-        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
-        "querySpec": {
-        }
+        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
+        "querySpec": {"@type": "QuerySpec"}
     }' | jq .
 ```
 
-2. Start the negotiation by selecting the offer:
+2. Start the negotiation by selecting the offer. The policy has to repeat the offer as the catalog
+   returned it; `permission[].constraint` is a list there, and the management API answers a bare
+   object with `400 object found, array expected`. Copying the offer out of the catalog response
+   rather than retyping it avoids the whole class of mismatch, which is what
+   [`doc/scripts/dsp-consume.sh`](./scripts/dsp-consume.sh) does:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/contractnegotiations' \
+  "${MANAGEMENT_API}/contractnegotiations" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
         "@context": [
-            "https://w3id.org/edc/connector/management/v0.0.1"
+            "https://w3id.org/edc/connector/management/v2"
         ],
         "@type": "ContractRequest",
-        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
         "counterPartyId": "did:web:mp-operations.org",
-        "protocol": "dataspace-protocol-http:2025-1",
+        "protocol": "http-dsp-profile-2025-1",
         "policy": {
             "@context": [
               "http://www.w3.org/ns/odrl.jsonld",
@@ -910,21 +1048,21 @@ curl -k -x localhost:8888 -X POST \
             "assigner": "did:web:mp-operations.org",
             "permission": [{
               "action":  "use",
-              "constraint": {
+              "constraint": [{
                 "leftOperand": "odrl:dayOfWeek",
                 "operator": "lt",
                 "rightOperand": {
                   "@value": 6,
                   "@type": "xsd:integer"
                 }
-              }},
+              }]},
               {
                 "action": "use",
-                  "constraint": {
+                  "constraint": [{
                     "leftOperand": "dspace:membershipType",
                     "operator": "eq",
                     "rightOperand": "FullMember"
-                  }
+                  }]
               }
             ],
             "target": "ASSET-1"
@@ -935,36 +1073,42 @@ curl -k -x localhost:8888 -X POST \
 3. Check the negotiation state:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/contractnegotiations/request' \
+  "${MANAGEMENT_API}/contractnegotiations/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
-  --header 'Content-Type: application/json' | jq .
+  --header 'Content-Type: application/json' \
+  --data-raw '{"@context": ["https://w3id.org/edc/connector/management/v2"], "@type": "QuerySpec"}' | jq .
 ```
 
 4. When the state of the negotiation is "finalized", the agreement id can be retrieved:
 
 ```shell
 export AGREEMENT_ID=$(curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/contractnegotiations/request' \
+  "${MANAGEMENT_API}/contractnegotiations/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
-  --header 'Content-Type: application/json' | jq -r '.[0].contractAgreementId'); echo ${AGREEMENT_ID}
+  --header 'Content-Type: application/json' \
+  --data-raw '{"@context": ["https://w3id.org/edc/connector/management/v2"], "@type": "QuerySpec"}' | jq -r '.[0].contractAgreementId'); echo ${AGREEMENT_ID}
 ```
 
 5. With the aggreement, the transfer can be started:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/transferprocesses' \
+  "${MANAGEMENT_API}/transferprocesses" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw "{
     \"@context\": [
-        \"https://w3id.org/edc/connector/management/v0.0.1\"
+        \"https://w3id.org/edc/connector/management/v2\"
     ],
+    \"@type\": \"TransferRequest\",
     \"assetId\": \"ASSET-1\",
     \"counterPartyId\": \"did:web:mp-operations.org\",
-    \"counterPartyAddress\":  \"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1\",
+    \"counterPartyAddress\":  \"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1\",
     \"connectorId\": \"did:web:mp-operations.org\",
     \"contractId\": \"${AGREEMENT_ID}\",
-    \"protocol\": \"dataspace-protocol-http:2025-1\",
+    \"protocol\": \"http-dsp-profile-2025-1\",
     \"transferType\": \"HttpData-PULL\"
 }" | jq .
 ```
@@ -972,11 +1116,12 @@ curl -k -x localhost:8888 -X POST \
 6. Retrieve the transfer state:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/transferprocesses/request' \
+  "${MANAGEMENT_API}/transferprocesses/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
-    "@context": ["https://w3id.org/edc/connector/management/v0.0.1"],
+    "@context": ["https://w3id.org/edc/connector/management/v2"],
     "@type": "QuerySpec"
   }' | jq .
 ```
@@ -984,15 +1129,16 @@ curl -k -x localhost:8888 -X POST \
 7. Get the transfer Id and use it for retrieving endpoint-url and access-token:
 ```shell
 export TRANSFER_ID=$(curl -k -x localhost:8888 -s -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/transferprocesses/request' \
+  "${MANAGEMENT_API}/transferprocesses/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
-    "@context": ["https://w3id.org/edc/connector/management/v0.0.1"],
+    "@context": ["https://w3id.org/edc/connector/management/v2"],
     "@type": "QuerySpec"
   }' | jq -r '.[]."@id"'); echo Transfer ID: ${TRANSFER_ID}
-export ENDPOINT=$(curl -k -x localhost:8888 -s -X GET "https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/edrs/${TRANSFER_ID}/dataaddress" | jq -r .endpoint); echo Endpoint: ${ENDPOINT}
-export ACCESS_TOKEN=$(curl -k -x localhost:8888 -s -X GET "https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/edrs/${TRANSFER_ID}/dataaddress" | jq -r .authorization); echo Access Token: ${ACCESS_TOKEN}
+export ENDPOINT=$(curl -k -x localhost:8888 -s -X GET "${MANAGEMENT_API}/edrs/${TRANSFER_ID}/dataaddress" -H "Authorization: Bearer ${MANAGEMENT_TOKEN}" | jq -r .endpoint); echo Endpoint: ${ENDPOINT}
+export ACCESS_TOKEN=$(curl -k -x localhost:8888 -s -X GET "${MANAGEMENT_API}/edrs/${TRANSFER_ID}/dataaddress" -H "Authorization: Bearer ${MANAGEMENT_TOKEN}" | jq -r .authorization); echo Access Token: ${ACCESS_TOKEN}
 ```
 
 8. Access the service:
@@ -1001,6 +1147,18 @@ curl -L -s -k -x localhost:8888 -X GET ${ENDPOINT} \
   --header 'Content-Type: application/json' \
   --header "Authorization: Bearer ${ACCESS_TOKEN}" | jq .
 ```
+
+#### Multiple dataspaces
+
+The provider in this scenario serves two DSP profiles from one participant context:
+`http-dsp-profile-2025-1` and `dsp-fiware-ds2`. The second stands for another dataspace with its own
+DCP scopes and trusted issuers list. Both are reached at
+`https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/<profile>`. To read the
+catalog through the second profile, repeat step 1 with `dsp-fiware-ds2` as both `protocol` and the
+last segment of `counterPartyAddress`. How to declare profiles, attach them to a context, and run a
+second DID in the same connector is described in [Multi-dataspace operation](./MULTI_DATASPACE.md);
+its [demo flows](./MULTI_DATASPACE.md#demo-flows) walk through profile discovery, routing, the
+catalog through each profile and a full transfer through the second one.
 
 #### Advanced Policy Scenarios
 
@@ -1028,7 +1186,7 @@ export RESTRICTED_SPEC_ID=$(curl -k -x localhost:8888 -X 'POST' \
                    "name":"Endpoint, that the service can be negotiated at via DCP.",
                    "valueType":"endpointUrl",
                    "productSpecCharacteristicValue": [{
-                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
                       "isDefault": true
                    }]
                },
@@ -1106,19 +1264,19 @@ curl -k -x localhost:8888 -X 'POST' \
 3. Request the catalog from the consumer side. The consumer only holds a `MembershipCredential`, not a `PremiumPartnerCredential`, so ASSET-2 will not appear:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/catalog/request' \
+  "${MANAGEMENT_API}/catalog/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
         "@context": [
-            "https://w3id.org/edc/connector/management/v0.0.1"
+            "https://w3id.org/edc/connector/management/v2"
         ],
-        "@type": "CatalogRequestMessage",
-        "protocol": "dataspace-protocol-http:2025-1",
+        "@type": "CatalogRequest",
+        "protocol": "http-dsp-profile-2025-1",
         "counterPartyId": "did:web:mp-operations.org",
-        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
-        "querySpec": {
-        }
+        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
+        "querySpec": {"@type": "QuerySpec"}
     }' | jq .
 ```
 
@@ -1144,7 +1302,7 @@ export VISIBLE_SPEC_ID=$(curl -k -x localhost:8888 -X 'POST' \
                    "name":"Endpoint, that the service can be negotiated at via DCP.",
                    "valueType":"endpointUrl",
                    "productSpecCharacteristicValue": [{
-                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
                       "isDefault": true
                    }]
                },
@@ -1222,36 +1380,37 @@ curl -k -x localhost:8888 -X 'POST' \
 3. Request the catalog — ASSET-3 will appear alongside ASSET-1:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/catalog/request' \
+  "${MANAGEMENT_API}/catalog/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
         "@context": [
-            "https://w3id.org/edc/connector/management/v0.0.1"
+            "https://w3id.org/edc/connector/management/v2"
         ],
-        "@type": "CatalogRequestMessage",
-        "protocol": "dataspace-protocol-http:2025-1",
+        "@type": "CatalogRequest",
+        "protocol": "http-dsp-profile-2025-1",
         "counterPartyId": "did:web:mp-operations.org",
-        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
-        "querySpec": {
-        }
+        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
+        "querySpec": {"@type": "QuerySpec"}
     }' | jq .
 ```
 
 4. Attempt to negotiate ASSET-3 — the negotiation will be rejected:
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/contractnegotiations' \
+  "${MANAGEMENT_API}/contractnegotiations" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
   --header 'Content-Type: application/json' \
   --data-raw '{
         "@context": [
-            "https://w3id.org/edc/connector/management/v0.0.1"
+            "https://w3id.org/edc/connector/management/v2"
         ],
         "@type": "ContractRequest",
-        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+        "counterPartyAddress": "https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
         "counterPartyId": "did:web:mp-operations.org",
-        "protocol": "dataspace-protocol-http:2025-1",
+        "protocol": "http-dsp-profile-2025-1",
         "policy": {
             "@context": [
               "http://www.w3.org/ns/odrl.jsonld",
@@ -1262,11 +1421,11 @@ curl -k -x localhost:8888 -X POST \
             "assigner": "did:web:mp-operations.org",
             "permission": [{
               "action": "use",
-              "constraint": {
+              "constraint": [{
                 "leftOperand": "dspace:membershipStatus",
                 "operator": "eq",
                 "rightOperand": "premium"
-              }
+              }]
             }],
             "target": "ASSET-3"
         }
@@ -1276,9 +1435,11 @@ curl -k -x localhost:8888 -X POST \
 5. Check the negotiation state — it will show `TERMINATED` (rejected):
 ```shell
 curl -k -x localhost:8888 -X POST \
-  'https://dsp-dcp-management.127.0.0.1.nip.io/api/v1/management/v3/contractnegotiations/request' \
+  "${MANAGEMENT_API}/contractnegotiations/request" \
+  --header "Authorization: Bearer ${MANAGEMENT_TOKEN}" \
   --header 'Accept: */*' \
-  --header 'Content-Type: application/json' | jq '.[] | select(.state == "TERMINATED")'
+  --header 'Content-Type: application/json' \
+  --data-raw '{"@context": ["https://w3id.org/edc/connector/management/v2"], "@type": "QuerySpec"}' | jq '.[] | select(.state == "TERMINATED")'
 ```
 
 The consumer can browse the offer (access policy allows it) but cannot form a contract because the contract policy requires `membershipStatus == "premium"`, which the consumer's `MembershipCredential` does not satisfy.
@@ -1305,7 +1466,7 @@ export SCOPED_SPEC_ID=$(curl -k -x localhost:8888 -X 'POST' \
                    "name":"Endpoint, that the service can be negotiated at via DCP.",
                    "valueType":"endpointUrl",
                    "productSpecCharacteristicValue": [{
-                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/2025-1",
+                      "value":"https://dcp-mp-operations.127.0.0.1.nip.io/api/dsp/did:web:mp-operations.org/http-dsp-profile-2025-1",
                       "isDefault": true
                    }]
                },

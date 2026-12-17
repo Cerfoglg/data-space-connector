@@ -143,10 +143,6 @@ decentralizedIam:
       registration:
         enabled: true
         job:
-          # Use a long TTL so the Job persists until the k3s-maven-plugin
-          # has verified its completion. The default 120s races with the
-          # plugin's parallel wait loop in CI.
-          ttlSecondsAfterFinished: 86400
           initContainers:
             waitForHost:
               enabled: true
@@ -208,6 +204,9 @@ decentralizedIam:
     apisix:
       enabled: true
       etcd:
+        # APISIX runs in traditional mode, which reads its routes from etcd: odrl-authorization only
+        # deploys it when asked to
+        enabled: true
         replicaCount: 1
         persistence:
           enabled: false
@@ -225,8 +224,6 @@ decentralizedIam:
             config_provider: "etcd"
           role_data_plane:
             config_provider: "etcd"
-        catchAllRoute:
-          enabled: false
       ingress:
         enabled: true
         annotations:

@@ -2,7 +2,13 @@
 
 In a FIWARE Data Space, each organization plays one or more roles. Each role requires a different set of components from the FIWARE Data Space Connector. This section provides deployment guidance specific to each role.
 
-If you are new to the FIWARE DSC, start with the [Quick Start Guide](../quick-start/README.md) to understand how all the components work together before deploying for production.
+If you are new to the FIWARE DSC, start with the [Quick Start Guide](../local-deployment/LOCAL.md) to understand how all the components work together before deploying for production.
+
+To deploy a role, start from its [reference profile](https://github.com/FIWARE/data-space-connector/blob/main/charts/data-space-connector/examples/README.md): an example values file for a provider, a consumer or a trust anchor, to adapt to your installation. The guides below explain each part of it.
+
+Before installing any role, check that the cluster has what the charts need - databases, network and resources: see [Cluster Prerequisites](PREREQUISITES.md).
+
+The [Glossary](../../glossary.md) explains the abbreviations and the example organizations used throughout these guides.
 
 ## Roles in a Data Space
 
@@ -43,15 +49,15 @@ The following table shows which components are required, optional, or not applic
         </tr>
         <tr>
             <td><a href="https://github.com/FIWARE/credentials-config-service">credentials-config-service</a></td>
-            <td>Holds the information which VCs are required for accessing a service</td>
+            <td>Holds the information which VCs are required for accessing a service. VCVerifier serves this API itself and the services are registered with <code>vcverifier.registration.services</code>, so the standalone service is disabled by default</td>
             <td>-</td>
-            <td>Required</td>
-            <td>Required</td>
+            <td>Built into VCVerifier</td>
+            <td>Built into VCVerifier</td>
             <td>-</td>
         </tr>
         <tr>
             <td><a href="https://github.com/FIWARE/trusted-issuers-list">trusted-issuers-list</a></td>
-            <td>Acts as Trusted Issuers List by providing an <a href="https://api-pilot.ebsi.eu/docs/apis/trusted-issuers-registry">EBSI Trusted Issuers Registry</a> API</td>
+            <td>Acts as Trusted Issuers List by providing an <a href="https://hub.ebsi.eu/api/core/issuers-registry">EBSI Trusted Issuers Registry</a> API</td>
             <td>-</td>
             <td>Required</td>
             <td>Required</td>
@@ -170,3 +176,18 @@ Enable these if your data space uses a **marketplace model** where data products
 ### FDSC-EDC (Dataspace Protocol)
 
 Enable this if your data space requires compliance with the **Dataspace Protocol (DSP)** as defined by the International Data Spaces Association (IDSA) / Eclipse Dataspace Components. This is relevant for interoperability with other DSP-compliant connectors.
+
+## Verifying the deployment
+
+Whatever the role, once the connector is installed you can check it with
+[fdsc-verify](https://github.com/SEAMWARE/fdsc-verify). It infers the role from the components deployed in the namespace,
+validates the configuration and the live identity material (DIDs, keys, credentials, trusted issuers), and reports the
+cause and the fix for every finding:
+
+```shell
+fdsc-verify -n <namespace> --preflight-only   # safe run: creates nothing
+fdsc-verify -n <namespace>                    # full run, end-to-end flows included
+```
+
+If FDSC-EDC is enabled, pass a counterparty with `--peer` to exercise the Dataspace Protocol negotiation and transfer.
+See the [fdsc-verify README](https://github.com/SEAMWARE/fdsc-verify#readme) for installation and all options.

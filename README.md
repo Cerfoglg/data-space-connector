@@ -1,8 +1,26 @@
 # FIWARE Data Space Connector
 
+📖 **Documentation:** **[fiware.github.io/data-space-connector](https://fiware.github.io/data-space-connector/)** — browsable deployment and integration guides, organized by role (operator, provider, consumer).
+
+
+> [!IMPORTANT]
+> **Get involved and help us improve the FIWARE Data Space Connector**
+>
+> The FIWARE DSC evolves through the feedback of the organizations deploying it. There are three easy ways to
+> contribute:
+>
+> * **Tell us how you use it**: fill in the short [FIWARE DSC usage survey](https://forms.gle/ach1equB9VjyyKfF9). It
+>   takes a few minutes and directly shapes our roadmap.
+> * **Join the FIWARE Data Spaces Work Group call**: an open, bi-weekly meeting on Mondays (11:30 CEST) where
+>   roadmap, releases and open issues are discussed. Anyone is welcome —
+>   [add it to your calendar](https://calendar.google.com/calendar/render?action=TEMPLATE&text=FIWARE%20Data%20Space%20Working%20Group%20%40%20TSC&dates=20260928T113000/20260928T120000&details=Bi-Weekly%20meeting%20of%20the%20FIWARE%20Data%20Space%20Working%20Group%20as%20part%20of%20the%20FIWARE%20TSC%0A%0AMeeting%20minutes%3A%20https%3A%2F%2Fdocs.google.com%2Fspreadsheets%2Fd%2F11zZAv7l3FCr0a0I_UoC39S6dwdjC2x7ydmPeH61-X74%2Fedit%3Fusp%3Dsharing%0A%0AOld%20working%20group%20minutes%3A%20https%3A%2F%2Fdocs.google.com%2Fspreadsheets%2Fd%2F1wpeJiytynm1ko9tYxrrPB4TW7CQ9lvUMkBKGbLqCiQ0%2Fedit%3Fusp%3Dsharing&recur=RRULE%3AFREQ%3DWEEKLY%3BINTERVAL%3D2%3BBYDAY%3DMO).
+> * **Open issues and contribute**: found a bug, a gap in the documentation or a missing feature? Please
+>   [open an issue](https://github.com/FIWARE/data-space-connector/issues) or send a pull request. Questions and
+>   deployment experiences are just as welcome as code.
+
 The FIWARE Data Space Connector (FIWARE DSC) is a data space connector resulting from the integration of open-source
 software components that are part of the [FIWARE Dataspace Components (FDC)](https://github.com/FIWARE) and the
-[Eclipse Dataspace Components (EDC)](https://eclipse-edc.github.io/docs/). Every organization participating
+[Eclipse Dataspace Components (EDC)](https://eclipse-edc.github.io/documentation/). Every organization participating
 in a data space can deploy it to "connect" to a data space, acting as data (processing) service provider,
 consumer of data (processing) services, or both.
 
@@ -39,9 +57,11 @@ recipes.
   - [Integration with the Gaia-X Trust Framework](#integration-with-the-gaia-x-trust-framework)
 - [Deployment](#deployment)
   - [Quick Start Guide](#quick-start-guide)
+  - [Reference profiles](#reference-profiles)
   - [Deployment by Role](#deployment-by-role)
   - [Helm chart](#helm-chart)
   - [Local Deployment (Maven)](#local-deployment-maven)
+  - [Verifying a deployment](#verifying-a-deployment)
 - [Testing](#testing)
 - [Additional documentation and resources](#additional-documentation-and-resources)
 - [Funding](#funding)
@@ -60,7 +80,7 @@ The FIWARE DSC currently integrates the following frameworks:
   facilitates the authentication of participating organizations and their users (end users, devices, software agents
   including AI agents) using [W3C DIDs](https://www.w3.org/TR/did-core/) and
   [Verifiable Credentials](https://www.w3.org/TR/vc-data-model/), relying on trust mechanisms compatible with
-  [EBSI specifications](https://api-pilot.ebsi.eu/docs/apis) and
+  [EBSI specifications](https://hub.ebsi.eu/api ) and
   [Gaia-X recommendations](https://gaia-x.gitlab.io/policy-rules-committee/trust-framework/).
   Because it is based on the OIDC family of protocols, the authentication module supports H2M (Human-to-Machine) and M2M (Machine-to-Machine) interaction schemes and has been adopted as a mandatory protocol within the EU Digital Identity initiative (see section 4.2.1 "Interfaces and protocols" in the [EUDI Wallet Architecture and Reference Framework](https://eudi.dev/1.1.0/arf/) specifications).
 * **Authorization Framework** (Policy enforcement): determines, based on policies defined following the
@@ -78,9 +98,9 @@ The FIWARE DSC currently integrates the following frameworks:
   contracting, and inventory, based on the [FIWARE BAE Marketplace](https://github.com/FIWARE-TMForum/Business-API-Ecosystem)
 
 At the data exchange and service invocation layer, the FIWARE DSC is prepared to manage access to any HTTP-based
-interface. While it provides built-in compatibility with [ETSI NGSI-LD](https://www.etsi.org/committee/cim) as data
+interface. While it provides built-in compatibility with [ETSI NGSI-LD](https://cim.etsi.org/NGSI-LD/official/front-page.html) as data
 exchange API, it can also mediate access to services using S3, NGSIv2, web portal interfaces,
-[A2A or MCP](https://google.github.io/A2A/) for AI agent functionalities, and any other REST API.
+[A2A or MCP](https://a2a-protocol.org/latest/) for AI agent functionalities, and any other REST API.
 
 Technically, the FIWARE Data Space Connector is a
 [Helm Umbrella-Chart](https://helm.sh/docs/howto/charts_tips_and_tricks/#complex-charts-with-many-dependencies),
@@ -99,7 +119,11 @@ contain breaking changes. Important releases will be listed below, with addition
 * [8.x.x](doc/release-notes/8-x.md) - Update the FIWARE Data Space Connector from 7.x.x to 8.x.x
 * [9.x.x](doc/release-notes/9-x.md) - :warning: **Breaking changes** - Upgrade the FIWARE Data Space Connector from 8.5.2 to 9.x.x
   * **9.1.0** — Optional end-to-end [OpenTelemetry distributed tracing](doc/deployment-integration/observability/README.md) across all DSC components
-* [10.x.x](doc/release-notes/10-x.md) - :warning: **Breaking changes** - Keycloak chart migration (Bitnami → CloudPirates), Keycloak 26.6.2 and OID4VCI realm model rewrite
+* [10.x.x](doc/release-notes/10-x.md) - :warning: **Breaking changes** - Keycloak chart migration (Bitnami → CloudPirates), Keycloak 26.7.0 and OID4VCI realm model rewrite
+  * **10.24.0** — Optional [data space eventing](doc/EVENTING.md): contract-management subscribes at the data space's publisher and reacts to a removed participant
+  * **10.23.0** — :warning: fdsc-edc 2.x: the DCP controlplane runs as [multi-dataspace](doc/MULTI_DATASPACE.md) participant contexts, its management API moves to v5beta
+  * **10.4.0** — :warning: Keycloak `java-keystore` keystores must move to `/opt/keycloak/data/<realm-name>/`
+* [11.x.x](doc/release-notes/11-x.md) - :warning: **Breaking changes for consent users** - [consent management](doc/CONSENT_MANAGEMENT.md) moves to dsc-consent-manager on PostgreSQL (trust-anchor chart 2.0.0, consent-filter plugin 1.0.0)
 
 
 ## Components
@@ -130,13 +154,13 @@ Precisely, the connector bundles the following components:
         </tr>
         <tr>
             <td><a href="https://github.com/FIWARE/credentials-config-service">credentials-config-service</a></td>
-            <td>Holds the information which VCs are required for accessing a service</td>
+            <td>Holds the information which VCs are required for accessing a service. VCVerifier serves this API itself, so the standalone service is disabled by default</td>
             <td>PRP/PAP (authentication)</td>
         </tr>
         <tr>
             <td><a href="https://github.com/FIWARE/trusted-issuers-list">trusted-issuers-list</a></td>
             <td>Acts as Trusted Issuers List by providing an <a
-                    href="https://api-pilot.ebsi.eu/docs/apis/trusted-issuers-registry">EBSI Trusted Issuers
+                    href="https://hub.ebsi.eu/api/core/issuers-registry">EBSI Trusted Issuers
                     Registry</a> API</td>
             <td>Local Trusted Issuers List</td>
         </tr>
@@ -219,13 +243,14 @@ The framework consists of the following components:
   OID4VP protocol with the user-side system that stores credentials (a digital wallet in the case of end users,
   another storage system in the case of software agents such as AI agents, devices, robots, etc.)
 * **[credentials-config-service](https://github.com/FIWARE/credentials-config-service)**: maintains the configuration
-  of which VCs, containing which roles/claims, the VCVerifier must request for each product/service
+  of which VCs, containing which roles/claims, the VCVerifier must request for each product/service. The
+  VCVerifier serves this API itself, and the chart registers the services through it
 * **[trusted-issuers-list](https://github.com/FIWARE/trusted-issuers-list)**: maintains a registry of organizations
   (identified by their DID) that are considered trusted issuers of certain classes of VCs containing certain
-  roles/claims. Provides an [EBSI Trusted Issuers Registry](https://api-pilot.ebsi.eu/docs/apis/trusted-issuers-registry)
+  roles/claims. Provides an [EBSI Trusted Issuers Registry](https://hub.ebsi.eu/api/core/issuers-registry)
   compatible API
 
-The credential issuer on the consumer side is **[Keycloak 26.6.2](https://www.keycloak.org/)** (deployed via the
+The credential issuer on the consumer side is **[Keycloak 26.7.0](https://www.keycloak.org/)** (deployed via the
 [CloudPirates Keycloak chart](https://github.com/CloudPirates-io/helm-charts/tree/main/charts/keycloak)). Its OID4VCI
 implementation follows [OID4VCI Draft 15](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)
 (realm model redesign in [keycloak/keycloak#39768](https://github.com/keycloak/keycloak/pull/39768)). Roles to be embedded
@@ -478,6 +503,9 @@ From an architectural standpoint, the value of the Transfer Process lies in the 
 
 Find out more in the [Dataspace Protocol Integration Documentation](./doc/DSP_INTEGRATION.md).
 
+One connector can take part in several dataspaces, each through its own DSP profiles and, if needed,
+its own DID, see [Multi-dataspace operation](./doc/MULTI_DATASPACE.md).
+
 
 ### Marketplace Portal
 
@@ -492,7 +520,7 @@ Find more information in the dedicated [Marketplace Integration Section](./doc/M
 
 In order to be compatible with common european frameworks for Dataspaces, the FIWARE Data Space Connector provides integrations with the [Gaia-X Trustframework](https://gaia-x.gitlab.io/policy-rules-committee/trust-framework/). [Gaia-X Digital Clearing House's](https://gaia-x.eu/services-deliverables/digital-clearing-house/) can be used as Trust Anchors for the FIWARE Data Space Connector.
 
-Find out more in the dedicated [Gaia-X Integration Documentation](./doc/GAIA_X.MD).
+Find out more in the dedicated [Gaia-X Integration Documentation](./doc/GAIA_X.md).
 
 
 ## Deployment
@@ -501,7 +529,7 @@ Find out more in the dedicated [Gaia-X Integration Documentation](./doc/GAIA_X.M
 
 The Quick Start Guide helps you understand how a FIWARE DSC-based Data Space works by exploring the data space flows and the interaction between its components. To do so, it automatically deploys a minimal Data Space that is intended for learning and development purposes only, not for production.
 
-* [Quick Start Guide](./doc/deployment-integration/local-deployment/LOCAL.MD)
+* [Quick Start Guide](./doc/deployment-integration/local-deployment/LOCAL.md)
 
 For a repeatable laptop demo, the repository also includes a portable runner that checks prerequisites, executes the focused local scenario, keeps timestamped logs, reports status, and performs safe cleanup:
 
@@ -524,9 +552,15 @@ The second command replaces local Marketplace test data and publishes a purchase
 
 > **Note:** The Quick Start Guide is for **learning and development purposes only**. It deploys all the components of a data space together to show how they interact, not from the perspective of any specific role.
 
+### Reference profiles
+
+**To deploy the FIWARE DSC in a real environment, start from the reference profiles:** example values files for a [provider](./charts/data-space-connector/examples/provider.yaml) (with or without its own [local marketplace](./charts/data-space-connector/examples/provider-marketplace.yaml), not the data space's Central Marketplace), a [consumer](./charts/data-space-connector/examples/consumer.yaml) and a [trust anchor](https://github.com/FIWARE/trust-anchor/blob/main/charts/trust-anchor/examples/trust-anchor.yaml), to adapt to your installation. Their [README](./charts/data-space-connector/examples/README.md) lists the prerequisites, the placeholders to replace, the Secrets to create and the installation steps.
+
+* [Reference profiles](./charts/data-space-connector/examples/README.md)
+
 ### Deployment by Role
 
-For deploying the FIWARE DSC in a real environment, refer to the documentation that matches your organization's role in the data space:
+The role guides explain what each role needs and every part of its configuration, for the organization's role in the data space:
 
 * [Deployment by Role](./doc/deployment-integration/roles/README.md) — Overview of all roles and their required components
   * [Consumer](./doc/deployment-integration/roles/consumer/README.md) — Retrieves data from other participants
@@ -539,13 +573,17 @@ For deploying the FIWARE DSC in a real environment, refer to the documentation t
 The Data-Space-Connector is a [Helm Umbrella-Chart](https://helm.sh/docs/howto/charts_tips_and_tricks/#complex-charts-with-many-dependencies), containing all the sub-charts of the different components and their dependencies. Its sources can be found
 [here](./charts/data-space-connector).
 
-The chart is available at the repository `https://fiware.github.io/data-space-connector/`. You can install it via:
+The chart is published to the OCI registry `oci://quay.io/fiware/helm-charts`. Install it with a pinned version - the [release notes](./doc/release-notes) describe what changes between versions:
 
 ```shell
-    # add the repo
-    helm repo add dsc https://fiware.github.io/data-space-connector/
-    # install the chart
-    helm install <DeploymentName> dsc/data-space-connector -n <Namespace> -f values.yaml
+    helm install <DeploymentName> oci://quay.io/fiware/helm-charts/data-space-connector --version <version> -n <Namespace> -f values.yaml
+```
+
+It is also available from the Helm repository `https://fiware.github.io/data-space-connector`:
+
+```shell
+    helm repo add fiware-dsc https://fiware.github.io/data-space-connector
+    helm install <DeploymentName> fiware-dsc/data-space-connector --version <version> -n <Namespace> -f values.yaml
 ```
 **Note,** that due to the app-of-apps structure of the connector and the different dependencies between the components, a deployment without providing any configuration values will not work. Make sure to provide a
 `values.yaml` file for the deployment, specifying all necessary parameters. This includes setting parameters of the connected data space (e.g., trust anchor endpoints), DNS information (providing Ingress or OpenShift Route parameters),
@@ -564,7 +602,7 @@ keycloak:
 
 For development and testing with all components, a Maven-based local deployment is also available. It automatically spins up a full data space using k3s and Docker:
 
-* [Local Deployment](./doc/deployment-integration/local-deployment/LOCAL.MD)
+* [Local Deployment](./doc/deployment-integration/local-deployment/LOCAL.md)
 
 ```shell
     # Default local deployment
@@ -574,6 +612,26 @@ For development and testing with all components, a Maven-based local deployment 
     # With support for the Data Space Protocol
     mvn clean deploy -Plocal,dsp
 ```
+
+### Verifying a deployment
+
+Once a connector is installed, [fdsc-verify](https://github.com/SEAMWARE/fdsc-verify) checks that it is built and wired
+the way you expect, and that its flows actually work. Point it at the namespace: it infers the role from the deployed
+components and runs three phases in order — `static` (the release's Helm values), `preflight` (live identity material:
+DIDs, JWKS, credentials, certificates, trusted issuers) and `flow` (a real TMForum quote and EDC negotiation/transfer).
+Every finding comes with its cause and the fix. It only needs `kubectl`, `openssl` and Python 3.9+, and installs
+nothing in the cluster.
+
+```shell
+    # Safe run: everything except the flows, creates nothing
+    fdsc-verify -n <Namespace> --preflight-only
+    # Full run, flows included (anything created is removed at the end)
+    fdsc-verify -n <Namespace>
+```
+
+See the [fdsc-verify README](https://github.com/SEAMWARE/fdsc-verify#readme) for installation, the EDC flows against a
+counterparty (`--peer`) and CI usage (`--json`). Unlike the [integration tests](#testing), which exercise the chart on a
+local data space, fdsc-verify validates *your* deployment.
 
 
 ## Testing
@@ -585,8 +643,13 @@ The tests can be executed via:
 ```shell
     mvn clean integration-test -Ptest,local-test -Dhelm.version=3.17.3
 ```
-They will spin up the [Local Data Space](./doc/deployment-integration/local-deployment/LOCAL.MD) and run
+They will spin up the [Local Data Space](./doc/deployment-integration/local-deployment/LOCAL.md) and run
 the local [test scenarios](./it/src/test/resources/it/) against it. To run the laptop demonstration with readable logging and diagnostics, use the [demo runner](./demo/README.md).
+
+By default the charts are rendered with `helm template` and applied with `kubectl`, as a GitOps tool does; add the
+`helm-install` profile (`mvn clean integration-test -Ptest,helm-install`) to install them as Helm releases instead.
+The CI runs every scenario both ways, see
+[ADR 0007](./doc/adr/0007-test-both-deployment-paths.md).
 
 
 ## Additional documentation and resources
@@ -595,13 +658,15 @@ Additional and more detailed documentation about the FIWARE Data Space Connector
 specific flows and its deployment and integration with other frameworks:
 
 * [Dataspace Protocol Integration](./doc/DSP_INTEGRATION.md)
-* [Gaia-X Integration](./doc/GAIA_X.MD)
+* [Multi-dataspace operation](./doc/MULTI_DATASPACE.md) — Run one connector in several dataspaces through fdsc-edc participant contexts and DSP profiles
+* [Gaia-X Integration](./doc/GAIA_X.md)
 * [Marketplace Integration](./doc/MARKETPLACE_INTEGRATION.md)
 * [Central Marketplace](./doc/CENTRAL_MARKETPLACE.md)
 * [Contract Negotiation](./doc/CONTRACT_NEGOTIATION.md)
 * [Service Interaction (M2M)](./doc/flows/service-interaction-m2m)
 * [Contract Management flows](./doc/flows/contract-management)
-* [Local Deployment](./doc/deployment-integration/local-deployment/LOCAL.MD)
+* [Local Deployment](./doc/deployment-integration/local-deployment/LOCAL.md)
+* [fdsc-verify](https://github.com/SEAMWARE/fdsc-verify) — Validate a deployed connector: configuration, identity wiring and end-to-end flows
 * [Distributed Tracing (OpenTelemetry)](./doc/deployment-integration/observability/README.md) — Enable end-to-end distributed tracing across all DSC components using OpenTelemetry, with support for Jaeger, Grafana Tempo, Honeycomb, and other OTLP-compatible backends
 * [Additional documentation](./doc)
 * [Ongoing Work](./doc/ONGOING_WORK.md)

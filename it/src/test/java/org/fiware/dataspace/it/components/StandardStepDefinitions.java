@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.cucumber.java.After;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -76,6 +77,9 @@ public class StandardStepDefinitions extends StepDefintions {
      * Schema location for the TMForum ODRL policy configuration characteristic.
      */
     private static final String POLICY_CONFIG_SCHEMA = "https://raw.githubusercontent.com/FIWARE/contract-management/refs/heads/policy-support/schemas/odrl/policyCharacteristic.json";
+    private static final String SMALL_POLICY_ID = "https://mp-operation.org/policy/common/k8s-small";
+    private static final String FULL_POLICY_ID = "https://mp-operation.org/policy/common/k8s-full";
+    private static final String AUTHORIZATION_POLICY_VALUE_TYPE = "authorizationPolicy";
     /**
      * Timeout in seconds for policy propagation to OPA via the PAP.
      */
@@ -101,6 +105,14 @@ public class StandardStepDefinitions extends StepDefintions {
      */
     private String productSpecFullId;
     /**
+     * Stores the service specification ID carrying the cluster policy.
+     */
+    private String serviceSpecId;
+    /**
+     * Stores the product specification ID composed of {@link #serviceSpecId}.
+     */
+    private String composedProductSpecId;
+    /**
      * Stores the product specification ID for the Energy Insights Portal.
      */
     private String productSpecEnergyPortalId;
@@ -112,12 +124,23 @@ public class StandardStepDefinitions extends StepDefintions {
     private List<String> createdPolicies = new ArrayList<>();
     private List<String> createdEntities = new ArrayList<>();
 
-    @Before
-    public void setup() throws Exception {
+    /** Per-scenario crypto, wallet and mapper init; excludes consent/eidas because the mapper is JVM-global. */
+    @Before(value = "not @consent and not @eidas", order = 0)
+    public void initWallet() throws Exception {
         CryptoIntegration.init(this.getClass().getClassLoader());
         Security.addProvider(new BouncyCastleProvider());
         fancyMarketplaceEmployeeWallet = new Wallet();
         OBJECT_MAPPER.setSerializationInclusion(JsonInclude.Include.NON_EMPTY);
+    }
+
+    /**
+     * Wipes and re-seeds the provider (policies, entities, TM Forum, TIL). Consent and eidas rely on state this
+     * removes (the facade's PAP policy and trusted issuers); eventing tests the registration Job's grants and the
+     * {@code allowDataSpaceEvents} policy. The reference scenario's provider publishes none of the internal
+     * endpoints this cleans up through. Those scenarios clean up their own fixtures.
+     */
+    @Before("not @consent and not @eidas and not @eventing and not @reference")
+    public void setup() throws Exception {
         clean();
         prepareTil();
         // allow the verifier to fetch the new config
@@ -231,6 +254,8 @@ public class StandardStepDefinitions extends StepDefintions {
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/productCatalogManagement/v4/productSpecification", "Standard specifications");
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
+                "/tmf-api/serviceCatalogManagement/v4/serviceSpecification", "Standard service specifications");
+        cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/productOrderingManagement/v4/productOrder", "Standard orders");
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/accountManagement/v4/billingAccount", "Standard billing accounts");
@@ -239,6 +264,33 @@ public class StandardStepDefinitions extends StepDefintions {
         cleanUpTMForumResourceList(TMF_DIRECT_ADDRESS,
                 "/tmf-api/party/v4/organization", "Standard organizations");
 
+    }
+
+    /**
+     * Removes the fixtures an {@code @eventing} scenario created: its own policies and the TM Forum
+     * resources. Everything else on the provider belongs to the deployment and stays.
+     */
+    @After(value = "@eventing", order = DataSpaceEventingEnvironment.FIXTURE_CLEANUP_HOOK_ORDER)
+    public void cleanUpEventingFixtures() throws Exception {
+        for (String policyLocation : createdPolicies) {
+            Request deleteRequest = new Request.Builder()
+                    .delete()
+                    .url(policyUrl(policyLocation))
+                    .build();
+            try (Response deleteResponse = HTTP_CLIENT.newCall(deleteRequest).execute()) {
+                log.debug("Deleted policy {}: status={}", policyLocation, deleteResponse.code());
+            }
+        }
+        createdPolicies.clear();
+        cleanUpTMForum();
+    }
+
+    /** Resolves a PAP {@code Location} header, which may be absolute, a path or a bare policy id. */
+    private static String policyUrl(String location) {
+        if (location.startsWith("http")) {
+            return location;
+        }
+        return PROVIDER_PAP_ADDRESS + (location.startsWith("/") ? location : "/policy/" + location);
     }
 
     private void cleanUpPolicies() throws Exception {
@@ -735,8 +787,10 @@ public class StandardStepDefinitions extends StepDefintions {
                 .post(requestBody)
                 .build();
         Response creationResponse = HTTP_CLIENT.newCall(creationRequest).execute();
-        //assertEquals(HttpStatus.SC_CREATED, creationResponse.code(), "The entity should have been created.");
-        creationResponse.body().close();
+        // Fail here with the broker's answer rather than as a 404 on the first read of the entity.
+        String creationBody = creationResponse.body().string();
+        assertEquals(HttpStatus.SC_CREATED, creationResponse.code(),
+                "The entity should have been created. Response: " + creationBody);
         createdEntities.add("urn:ngsi-ld:EnergyReport:fms-1");
     }
 
@@ -1289,11 +1343,9 @@ public class StandardStepDefinitions extends StepDefintions {
                 "M&P K8S Small",
                 "Managed cluster provisioning restricted to three nodes.",
                 MPOperationsEnvironment.PROVIDER_API_ADDRESS + "/ngsi-ld/v1/entities",
-                "https://mp-operation.org/policy/common/k8s-small",
-                "odrl:use",
                 "OperatorCredential",
                 "OPERATOR",
-                buildSmallPolicyRefinements());
+                buildClusterPolicy(SMALL_POLICY_ID, buildSmallPolicyRefinements()));
     }
 
     /**
@@ -1307,11 +1359,106 @@ public class StandardStepDefinitions extends StepDefintions {
                 "M&P K8S",
                 "Managed cluster provisioning without the three-node plan restriction.",
                 MPOperationsEnvironment.PROVIDER_API_ADDRESS + "/ngsi-ld/v1/entities",
-                "https://mp-operation.org/policy/common/k8s-full",
-                "odrl:use",
                 "OperatorCredential",
                 "OPERATOR",
-                buildFullPolicyRefinements());
+                buildClusterPolicy(FULL_POLICY_ID, buildFullPolicyRefinements()));
+    }
+
+    /**
+     * Creates the "M&P K8S Cluster API" service specification, carrying the policy that restricts
+     * cluster creation. The policy lives on the service rather than on the product: an access policy
+     * protects an API, and in TMForum an API is a ServiceSpecification.
+     * <p>
+     * Note the container names of the characteristic plane differ from the product specification -
+     * specCharacteristic instead of productSpecCharacteristic, and characteristicValueSpecification
+     * instead of productSpecCharacteristicValue.
+     */
+    @When("The provider creates a K8S Small service specification with the cluster policy.")
+    public void createSmallServiceSpec() throws Exception {
+        Map<String, Object> policy = buildClusterPolicy(SMALL_POLICY_ID, buildSmallPolicyRefinements());
+        Map<String, Object> serviceSpec = Map.of(
+                "name", "M&P K8S Cluster API",
+                "version", "1.0.0",
+                "lifecycleStatus", "ACTIVE",
+                "specCharacteristic", List.of(Map.of(
+                        "id", "policyConfig",
+                        "name", "Policy for creation of K8S clusters.",
+                        "valueType", AUTHORIZATION_POLICY_VALUE_TYPE,
+                        "characteristicValueSpecification", List.of(Map.of(
+                                "isDefault", true,
+                                "value", policy)))));
+
+        RequestBody body = RequestBody.create(OBJECT_MAPPER.writeValueAsString(serviceSpec),
+                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+        Request request = new Request.Builder()
+                .post(body)
+                .url(MPOperationsEnvironment.TMF_DIRECT_ADDRESS
+                        + "/tmf-api/serviceCatalogManagement/v4/serviceSpecification")
+                .build();
+        Response response = HTTP_CLIENT.newCall(request).execute();
+        try {
+            assertEquals(HttpStatus.SC_CREATED, response.code(),
+                    "The service specification should have been created.");
+            serviceSpecId = OBJECT_MAPPER.readValue(response.body().string(), Map.class).get("id").toString();
+        } finally {
+            response.body().close();
+        }
+    }
+
+    /**
+     * Creates a product specification that carries only the credential configuration and delegates
+     * its policy to the referenced service specification.
+     */
+    @When("The provider creates a product specification composed of the service specification.")
+    public void createComposedProductSpec() throws Exception {
+        assertNotNull(serviceSpecId, "The service specification must be created first.");
+
+        Map<String, Object> credentialsValue = Map.of(
+                "credentialsType", "OperatorCredential",
+                "claims", List.of(
+                        Map.of("name", "roles",
+                                "path", "$.roles[?(@.target==\"" + MPOperationsEnvironment.PROVIDER_DID + "\")].names[*]",
+                                "allowedValues", List.of("OPERATOR"))));
+
+        Map<String, Object> productSpec = Map.of(
+                "brand", "M&P Operations",
+                "version", "1.0.0",
+                "lifecycleStatus", "ACTIVE",
+                "name", "M&P K8S Composed",
+                "serviceSpecification", List.of(Map.of("id", serviceSpecId)),
+                "productSpecCharacteristic", List.of(Map.of(
+                        "id", "credentialsConfig",
+                        "name", "Credentials Config",
+                        "valueType", "credentialsConfiguration",
+                        "productSpecCharacteristicValue", List.of(Map.of(
+                                "isDefault", true,
+                                "value", credentialsValue)))));
+
+        RequestBody body = RequestBody.create(OBJECT_MAPPER.writeValueAsString(productSpec),
+                okhttp3.MediaType.parse(MediaType.APPLICATION_JSON));
+        Request request = new Request.Builder()
+                .post(body)
+                .url(MPOperationsEnvironment.TMF_DIRECT_ADDRESS
+                        + "/tmf-api/productCatalogManagement/v4/productSpecification")
+                .build();
+        Response response = HTTP_CLIENT.newCall(request).execute();
+        try {
+            assertEquals(HttpStatus.SC_CREATED, response.code(),
+                    "The composed product specification should have been created.");
+            composedProductSpecId = OBJECT_MAPPER.readValue(response.body().string(), Map.class)
+                    .get("id").toString();
+        } finally {
+            response.body().close();
+        }
+    }
+
+    /**
+     * Creates a product offering for the composed product specification.
+     */
+    @When("The provider creates a product offering for the composed specification.")
+    public void createComposedProductOffering() throws Exception {
+        assertNotNull(composedProductSpecId, "The composed product spec must be created first.");
+        createProductOffering("M&P K8S Offering Composed", composedProductSpecId);
     }
 
     /**
@@ -1915,57 +2062,6 @@ public class StandardStepDefinitions extends StepDefintions {
     }
 
     /**
-     * Creates a product specification at the provider's TMForum API with both
-     * credentialsConfig and policyConfig characteristics.
-     *
-     * @param specName          the name of the product specification
-     * @param description       the storefront description of the protected service
-     * @param endpointUrl       the public endpoint covered by the product
-     * @param policyId          the ODRL policy ID (e.g., "https://mp-operation.org/policy/common/k8s-small")
-     * @param policyAction      the ODRL action granted by the product
-     * @param credentialType    the verifiable credential type required by the product
-     * @param requiredRole      the provider-targeted role required by the product
-     * @param targetRefinements the ODRL target refinement constraints for the policy
-     * @return the created product specification ID
-     */
-    private String createProductSpecWithPolicy(String specName, String description, String endpointUrl,
-                                               String policyId, String policyAction,
-                                               String credentialType, String requiredRole,
-                                               List<Map<String, Object>> targetRefinements) throws Exception {
-        // Build ODRL policy for policyConfig
-        Map<String, Object> odrlPolicy = new LinkedHashMap<>();
-        odrlPolicy.put("@context", Map.of("odrl", "http://www.w3.org/ns/odrl/2/"));
-        odrlPolicy.put("@id", policyId);
-        odrlPolicy.put("odrl:uid", policyId);
-        odrlPolicy.put("@type", "odrl:Policy");
-
-        Map<String, Object> permission = new LinkedHashMap<>();
-        permission.put("odrl:assigner", "https://www.mp-operation.org/");
-        permission.put("odrl:target", Map.of(
-                "@type", "odrl:AssetCollection",
-                "odrl:source", "urn:asset",
-                "odrl:refinement", targetRefinements));
-        permission.put("odrl:assignee", Map.of(
-                "@type", "odrl:PartyCollection",
-                "odrl:source", "urn:user",
-                "odrl:refinement", Map.of(
-                        "@type", "odrl:LogicalConstraint",
-                        "odrl:and", List.of(
-                                Map.of("@type", "odrl:Constraint",
-                                        "odrl:leftOperand", "vc:role",
-                                        "odrl:operator", "odrl:hasPart",
-                                        "odrl:rightOperand", Map.of("@value", requiredRole, "@type", "xsd:string")),
-                                Map.of("@type", "odrl:Constraint",
-                                        "odrl:leftOperand", "vc:type",
-                                        "odrl:operator", "odrl:hasPart",
-                                        "odrl:rightOperand", Map.of("@value", credentialType, "@type", "xsd:string"))))));
-        permission.put("odrl:action", policyAction);
-        odrlPolicy.put("odrl:permission", permission);
-
-        return createProductSpecWithPolicy(specName, description, endpointUrl, credentialType, requiredRole, odrlPolicy);
-    }
-
-    /**
      * Publishes a product specification using the supplied ODRL policy unchanged, whether loaded
      * from a JSON resource or built by the K8S fixtures.
      */
@@ -2127,6 +2223,47 @@ public class StandardStepDefinitions extends StepDefintions {
                 .addHeader("Authorization", "Bearer " + accessToken)
                 .addHeader("Accept", "application/json")
                 .build();
+    }
+
+    /**
+     * Builds the ODRL policy that allows an OperatorCredential holder to act on K8S clusters,
+     * refined by the given target constraints.
+     *
+     * @param policyId          the {@code odrl:uid} of the policy - unique per policy, since the
+     *                          ODRL-PAP keys an installed policy by it plus the order id
+     * @param targetRefinements the constraints restricting what may be created
+     * @return the policy, ready to be put into a characteristic value
+     */
+    private Map<String, Object> buildClusterPolicy(String policyId, List<Map<String, Object>> targetRefinements) {
+        Map<String, Object> odrlPolicy = new LinkedHashMap<>();
+        odrlPolicy.put("@context", Map.of("odrl", "http://www.w3.org/ns/odrl/2/"));
+        odrlPolicy.put("@id", policyId);
+        odrlPolicy.put("odrl:uid", policyId);
+        odrlPolicy.put("@type", "odrl:Policy");
+
+        Map<String, Object> permission = new LinkedHashMap<>();
+        permission.put("odrl:assigner", "https://www.mp-operation.org/");
+        permission.put("odrl:target", Map.of(
+                "@type", "odrl:AssetCollection",
+                "odrl:source", "urn:asset",
+                "odrl:refinement", targetRefinements));
+        permission.put("odrl:assignee", Map.of(
+                "@type", "odrl:PartyCollection",
+                "odrl:source", "urn:user",
+                "odrl:refinement", Map.of(
+                        "@type", "odrl:LogicalConstraint",
+                        "odrl:and", List.of(
+                                Map.of("@type", "odrl:Constraint",
+                                        "odrl:leftOperand", "vc:role",
+                                        "odrl:operator", "odrl:hasPart",
+                                        "odrl:rightOperand", Map.of("@value", "OPERATOR", "@type", "xsd:string")),
+                                Map.of("@type", "odrl:Constraint",
+                                        "odrl:leftOperand", "vc:type",
+                                        "odrl:operator", "odrl:hasPart",
+                                        "odrl:rightOperand", Map.of("@value", "OperatorCredential", "@type", "xsd:string"))))));
+        permission.put("odrl:action", "odrl:use");
+        odrlPolicy.put("odrl:permission", permission);
+        return odrlPolicy;
     }
 
     /**

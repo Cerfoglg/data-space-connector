@@ -1,14 +1,23 @@
 cert-manager:
   enabled: false
 
+# The self-signed CA and the selfsigned-issuer are cluster-wide and shared by every participant,
+# so the local deployment creates them once, with cert-manager in the operators release
+# (k3s/operators.yaml), instead of from this release.
 certManagerResources:
-  enabled: true
-  namespace: cert-manager
-  type: "selfsigned"
+  enabled: false
 
 decentralizedIam:
   enabled: true
   vcAuthentication:
+    credentials-config-service:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: ccs
+        existingSecret:
+          enabled: true
+          name: ccs.postgres.credentials.postgresql.acid.zalan.do
+          key: password
     postgres-operator:
       enabled: false
     managedPostgres:
@@ -17,18 +26,27 @@ decentralizedIam:
         volume:
           storageClass: "local-path"
         users:
-          ngb:
-            - createdb
           statuslist:
             - createdb
         databases:
-          ngb: ngb
           statuslistdb: statuslist
         preparedDatabases:
+          # Scorpio's database, created with PostGIS by the operator. Scorpio connects as
+          # ngb_owner_user (defaultUsers), not as the superuser; its migrations need the public schema
           ngb:
+            defaultUsers: true
+            schemas:
+              public: {}
             extensions:
               postgis: public
     trusted-issuers-list:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: til
+        existingSecret:
+          enabled: true
+          name: til.postgres.credentials.postgresql.acid.zalan.do
+          key: password
       deployment:
         resources:
           limits:
@@ -89,6 +107,10 @@ decentralizedIam:
             hosts:
               - provider-ccs.127.0.0.1.nip.io
       deployment:
+        # own user instead of the chart's default `postgres` (local and test environments)
+        database:
+          existingSecret:
+            name: ccs.postgres.credentials.postgresql.acid.zalan.do
         logging:
           level: DEBUG
         verifier:
@@ -153,16 +175,39 @@ decentralizedIam:
       registration:
         enabled: true
         job:
-          # Use a long TTL so the Job persists until the k3s-maven-plugin
-          # has verified its completion. The default 120s races with the
-          # plugin's parallel wait loop in CI.
-          ttlSecondsAfterFinished: 86400
           initContainers:
             waitForHost:
               enabled: true
               path: /health
           activeDeadlineSeconds: 1500
         services:
+          # tmf-api: the OID4VP-protected TM Forum api behind the mp-tmf-api ingress.
+          # The consent-facade (at the authority) authenticates here with an
+          # OperatorCredential issued to did:web:dataspace-authority.org. Registering
+          # it makes the verifier's authorization endpoint recognise client_id=tmf-api
+          # (without this the endpoint 302s / "service not found").
+          - id: tmf-api
+            defaultOidcScope: "default"
+            authorizationType: "DEEPLINK"
+            oidcScopes:
+              "default":
+                credentials:
+                  - type: OperatorCredential
+                    trustedParticipantsLists:
+                      - https://tir.127.0.0.1.nip.io
+                    trustedIssuersLists:
+                      - http://trusted-issuers-list:8080
+                    jwtInclusion:
+                      enabled: true
+                      fullInclusion: true
+                dcql:
+                  credentials:
+                    - id: operator-query
+                      format: "jwt_vc_json"
+                      multiple: true
+                      meta:
+                        type_values:
+                          - [OperatorCredential]
           - id: tpp-service
             defaultOidcScope: "operator"
             authorizationType: "DEEPLINK"
@@ -323,6 +368,9 @@ decentralizedIam:
   odrlAuthorization:
     apisix:
       etcd:
+        # APISIX runs in traditional mode, which reads its routes from etcd: odrl-authorization only
+        # deploys it when asked to
+        enabled: true
         replicaCount: 1
         persistence:
           enabled: false
@@ -340,15 +388,13 @@ decentralizedIam:
             config_provider: "etcd"
           role_data_plane:
             config_provider: "etcd"
-        catchAllRoute:
-          enabled: false
       ingress:
         enabled: true
         annotations:
           cert-manager.io/cluster-issuer: "selfsigned-issuer"
           cert-manager.io/private-key-algorithm: "ECDSA"
           traefik.ingress.kubernetes.io/router.tls: "true"
-          cert-manager.io/alt-names: "mp-data-service.127.0.0.1.nip.io,tpp-data-service.127.0.0.1.nip.io,tpp-service.127.0.0.1.nip.io,mp-tmf-api.127.0.0.1.nip.io,contract-management.127.0.0.1.nip.io,dsp-mp-operations.127.0.0.1.nip.io,dcp-mp-operations.127.0.0.1.nip.io,identityhub-mp-operations.127.0.0.1.nip.io,identityhub-management-mp-operations.127.0.0.1.nip.io,vault-mp-operations.127.0.0.1.nip.io,provider-oid4vc-management.127.0.0.1.nip.io,provider-dcp-management.127.0.0.1.nip.io"
+          cert-manager.io/alt-names: "mp-data-service.127.0.0.1.nip.io,tpp-data-service.127.0.0.1.nip.io,tpp-service.127.0.0.1.nip.io,mp-tmf-api.127.0.0.1.nip.io,contract-management.127.0.0.1.nip.io,dsp-mp-operations.127.0.0.1.nip.io,dcp-mp-operations.127.0.0.1.nip.io,identityhub-mp-operations.127.0.0.1.nip.io,identityhub-management-mp-operations.127.0.0.1.nip.io,vault-mp-operations.127.0.0.1.nip.io,provider-oid4vc-management.127.0.0.1.nip.io,provider-dcp-management.127.0.0.1.nip.io,mp-data-service-consent.127.0.0.1.nip.io"
         hosts:
           - host: mp-data-service.127.0.0.1.nip.io
             paths: ["/"]
@@ -374,6 +420,8 @@ decentralizedIam:
             paths: ["/"]
           - host: provider-dcp-management.127.0.0.1.nip.io
             paths: ["/"]
+          - host: mp-data-service-consent.127.0.0.1.nip.io
+            paths: ["/"]
         tls:
           - secretName: apisix-provider-tls
             hosts:
@@ -389,6 +437,7 @@ decentralizedIam:
               - vault-mp-operations.127.0.0.1.nip.io
               - provider-oid4vc-management.127.0.0.1.nip.io
               - provider-dcp-management.127.0.0.1.nip.io
+              - mp-data-service-consent.127.0.0.1.nip.io
       catchAllRoute:
         enabled: false
       routes:
@@ -482,6 +531,58 @@ decentralizedIam:
               host: http://localhost:8181
               policy: policy/main
               with_body: true
+        # same backend + auth/authz as mp-data-service, plus the consent-plugin.
+        # pre-req captures the request context; post-resp asks the owner-resolver
+        # who owns the returned data and denies unless each owner granted consent.
+        # The plugin holds NO participant credential. It asks the provider-local
+        # consent-facade (token_service_url) for a short-lived access token of the
+        # authority verifier, which that facade obtains by presenting this
+        # participant's MembershipCredential. With it the plugin calls the
+        # dsc-consent-manager in-cluster (/v1): it resolves the provider DID via
+        # /participants/me, checks that the consumer DID (`consumer_claim`, default
+        # verifiableCredential.issuer of the consumer's token) is a registered
+        # participant, then lists each owner's consents (`check_mode: list`) and
+        # matches consented + provider + consumer.
+        # `require_purpose` / `require_contract` stay off: the owner-resolver returns
+        # neither a purpose nor a contractUri/privacyNoticeId per claim, so either
+        # would deny every request. See doc/CONSENT_MANAGEMENT.md.
+        # `audit_enabled` emits one access-decision event per request to the OTLP
+        # collector (`audit_otlp_endpoint`) as a log record marked
+        # service.name=consent-access-audit; off by default (turn on once the
+        # opentelemetry-collector subchart + a logs/audit pipeline are deployed).
+        - uri: /*
+          host: mp-data-service-consent.127.0.0.1.nip.io
+          upstream:
+            nodes:
+              data-service-scorpio:9090: 1
+            type: roundrobin
+          plugins:
+            openid-connect:
+              proxy_opts:
+                https_proxy: http://squid-proxy.infra.svc.cluster.local:8888
+              bearer_only: true
+              use_jwks: true
+              client_id: data-service
+              client_secret: unused
+              ssl_verify: false
+              discovery: https://verifier.mp-operations.org/services/data-service/.well-known/openid-configuration
+            opa:
+              host: http://localhost:8181
+              policy: policy/main
+              with_body: true
+            # The plugin must be wired on BOTH phases with the identical conf:
+            # ext-plugin-pre-req runs RequestFilter (captures method/path, keyed by
+            # $request_id); ext-plugin-post-resp runs ResponseFilter (resolves the
+            # data owner and checks consent). Without the pre-req phase there is no
+            # stored context and the plugin fails closed on every request.
+            ext-plugin-pre-req:
+              conf:
+                - name: consent-filter
+                  value: '{"consent_api_url":"http://consent-manager.trust-anchor.svc.cluster.local:8080","consent_api_prefix":"/v1","check_mode":"list","owner_resolver_url":"http://owner-resolver.provider.svc.cluster.local:8080/resolve","service":"mp-data-service","token_service_url":"http://consent-facade.provider.svc.cluster.local:8080/internal/tokens","token_audience":"consent-manager","fail_open":false,"audit_enabled":false,"audit_otlp_endpoint":"http://provider-opentelemetry-collector:4318"}'
+            ext-plugin-post-resp:
+              conf:
+                - name: consent-filter
+                  value: '{"consent_api_url":"http://consent-manager.trust-anchor.svc.cluster.local:8080","consent_api_prefix":"/v1","check_mode":"list","owner_resolver_url":"http://owner-resolver.provider.svc.cluster.local:8080/resolve","service":"mp-data-service","token_service_url":"http://consent-facade.provider.svc.cluster.local:8080/internal/tokens","token_audience":"consent-manager","fail_open":false,"audit_enabled":false,"audit_otlp_endpoint":"http://provider-opentelemetry-collector:4318"}'
         - uri: /.well-known/openid-configuration
           host: mp-tmf-api.127.0.0.1.nip.io
           upstream:
@@ -588,6 +689,13 @@ decentralizedIam:
             nodes:
               provider-vault:8200: 1
     odrl-pap:
+      # own user instead of the chart's default `postgres` (local and test environments)
+      database:
+        username: pap
+        existingSecret:
+          enabled: true
+          name: pap.postgres.credentials.postgresql.acid.zalan.do
+          key: password
       additionalEnvVars:
         - name: GENERAL_ORGANIZATION_DID
           value: did:web:mp-operations.org
@@ -613,18 +721,15 @@ decentralizedIam:
         host: http://rainbow-provider.127.0.0.1.nip.io:8080
         path: transfers
 
-postgresql:
-  primary:
-    resourcesPreset: none
-    persistence:
-      enabled: false
-  readReplicas:
-    persistence:
-      enabled: false
-
 # helper component to serve the did.json document
 did:
   enabled: true
+  # with certPath did-helper writes nothing, so it runs on a read-only root filesystem
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
   config:
     server:
       hostUrl: "http://mp-operations.org"
@@ -674,13 +779,30 @@ dataSpaceConfig:
 
 # context broker as tmforum backend and data provider
 scorpio:
+  # own user instead of the chart's default `postgres` (local and test environments)
+  db:
+    user: ngb_owner_user
+    existingSecret:
+      enabled: true
+      name: ngb-owner-user.postgres.credentials.postgresql.acid.zalan.do
+      key: password
   resources:
     limits:
-      cpu: "500m"
+      # room for the bursts of a start or a busy node; a throttled broker misses its probes
+      cpu: "1500m"
       memory: 1Gi
     requests:
       cpu: "100m"
       memory: 128Mi
+  # The liveness probe only checks that the broker runs. A slow database or a busy node marks it
+  # not ready instead of getting it restarted, which would take it away from its clients.
+  livenessProbe:
+    path: /q/health/live
+    failureThreshold: 12
+    timeoutSeconds: 5
+  readinessProbe:
+    path: /q/health/ready
+    timeoutSeconds: 5
   ingress:
     enabled: true
     # only to make it available for the test initialization
@@ -707,8 +829,6 @@ tm-forum-api:
     enabled: true
   apiProxy:
     enabled: false
-  registration:
-    enabled: false
   ingress:
     enabled: true
     annotations:
@@ -730,6 +850,9 @@ contract-management:
   did: did:web:mp-operations.org
   enableCentralMarketplace: true
   enableOdrlPap: true
+  # read the policies of the ServiceSpecifications a product is composed of as well.
+  # With a flat specification the result is identical, so this stays on for every scenario.
+  enableSpecificationComposition: true
   enableRainbow: false
   services:
     ## Config for Trusted Issuers List
@@ -764,6 +887,18 @@ contract-management:
   additionalEnvVars:
     - name: LOGGER_LEVELS_ROOT
       value: DEBUG
+    # Enrich the agreements written from completed product orders for the consent integration:
+    # provider-id/consumer-id (the participants' self-description URLs), signing-date and policy.
+    # Without it the consent-facade projects no privacy notice from a purchased offering.
+    - name: CONSENT_ENABLED
+      value: "true"
+    # The facade passes provider-id/consumer-id through verbatim as the contract's parties.
+    # Self-description URLs are the right form: the consent-facade's /verify, which the
+    # owner-resolver uses to find the governing contract, matches only these, and
+    # dsc-consent-manager 0.0.3 resolves a contract party under either name, so a notice
+    # generated from a purchased offering finds its participants. See doc/CONSENT_MANAGEMENT.md.
+    - name: CONSENT_SELF_DESCRIPTION_BASE_URL
+      value: https://consent-facade.dataspace-authority.org
 mongo-operator:
   enabled: false
 
@@ -838,10 +973,15 @@ managedMongo:
                 requests:
                   storage: "1Gi"
 
+# consent management (ISO/IEC TS 27560) is opt-in via the `consent` maven
+# profile; its config lives in k3s/consent-provider.yaml (consent-manager +
+# consent-facade + the APISIX consent-plugin wiring).
+
 # marketplace frontend
 marketplace:
   enabled: true
   siop:
+    clientId: did:web:mp-operations.org
     verifier:
       host: https://verifier.mp-operations.org
     allowedRoles:
@@ -899,10 +1039,8 @@ marketplace:
         port: 8080
         path: /tmf-api/resourceInventoryManagement/v4
   bizEcosystemLogicProxy:
+    purchaseEnabled: true
     dataSpaceEnabled: true
-    statefulset:
-      image:
-        tag: 11.11.1
     ingress:
       enabled: true
       annotations:
@@ -922,14 +1060,10 @@ marketplace:
     additionalEnvVars:
       - name: BAE_LP_SIOP_IS_REDIRECTION
         value: "true"
-      - name: BAE_LP_PURCHASE_ENABLED
-        value: "true"
       - name: NODE_TLS_REJECT_UNAUTHORIZED
         value: "0"
       - name: HTTPS_PROXY
         value: "http://squid-proxy.infra.svc.cluster.local:8888"
-      - name: BAE_LP_SIOP_CLIENT_ID
-        value: did:web:mp-operations.org
       - name: BAE_LP_SIOP_PRIVATE_KEY_PEM
         value: /certs-did/tls.key
       # In this local demo, Register is a shortcut to buyer credential
@@ -945,6 +1079,10 @@ marketplace:
         secret:
           secretName: mp-operations.org-tls
 keycloak:
+  # own user instead of the chart's default `postgres` (local and test environments)
+  database:
+    username: keycloak
+    existingSecret: keycloak.postgres.credentials.postgresql.acid.zalan.do
   resources:
     requests:
       cpu: "100m"
@@ -1009,7 +1147,9 @@ keycloak:
         - name: providers
           mountPath: /providers
   extraVolumeMounts:
-    - mountPath: /did-material
+    # Since KC 26.6.4 the java-keystore realm key provider only reads keystores from
+    # ${kc.home.dir}/data/<realm-name>, so the directory name must match `realm.name`.
+    - mountPath: /opt/keycloak/data/test-realm
       name: did-material
     - mountPath: /opt/keycloak/data/import
       name: realms
@@ -1028,7 +1168,7 @@ keycloak:
       emptyDir: {}
   issuerDid: did:web:mp-operations.org
   signingKey:
-    storePath: /did-material/cert.pfx
+    storePath: /opt/keycloak/data/test-realm/cert.pfx
     storePassword: "${STORE_PASS}"
     keyAlias: didPrivateKey
     keyPassword: "${STORE_PASS}"
@@ -1063,10 +1203,15 @@ keycloak:
           name: keystore-password
           key: password
   realm:
+    # local and test environments only: the integration tests and doc/scripts/get_credential.sh
+    # log in with the password grant, which the chart leaves off
+    defaultClients:
+      account-console:
+        directAccessGrantsEnabled: true
     frontendUrl: https://keycloak-provider.127.0.0.1.nip.io
     import: true
     name: test-realm
-    # -- KC main (carried by SEAMWARE 26.6.2 patched image) ties /create-credential-offer
+    # -- KC 26.7.0 ties /create-credential-offer
     # to a per-user `verifiableCredentials` list — without it the endpoint answers
     # 400 invalid_credential_offer_request "User 'X' does not have verifiable credential 'Y'".
     # `issueCredentialsToUsers` auto-populates every user with the full set of VCs
@@ -1086,7 +1231,7 @@ keycloak:
           verifiable_credential_type: "LegalPersonCredential"
           credential_signing_alg: "ES256"
           credential_build_config.token_jws_type: "dc+sd-jwt"
-          # KC 26.6.2 SD-JWT red list (iss, iat, nbf, exp, cnf, vct, status) MUST
+          # KC 26.7.0 SD-JWT red list (iss, iat, nbf, exp, cnf, vct, status) MUST
           # stay disclosed; including them avoids `UndisclosedClaims contains red
           # listed claim names`. roles/email are the domain-specific visible claims.
           credential_build_config.sd_jwt.visible_claims: "iss,iat,nbf,exp,cnf,vct,status,roles,email"
@@ -1623,6 +1768,14 @@ registration:
         - LegalPersonCredential
         - UserCredential
         - MembershipCredential
+    # the dataspace authority (consent-facade holder). Its OID4VP-authenticated
+    # calls to mp-tmf-api present an OperatorCredential it self-issues; the tmf-api
+    # verifier scope requires `VerifiableCredential` (satisfied by the type array),
+    # trusting issuers from this list. See k3s/consent-trust-anchor.yaml.
+    - did: did:web:dataspace-authority.org
+      credentialTypes:
+        - OperatorCredential
+        - VerifiableCredential
   prepScript: export $(curl -f -X GET did-helper:3002/did-material/did.env)
 
 fdsc-edc:
@@ -1654,6 +1807,8 @@ vc-operator:
   enabled: true
   watchNamespaces:
     - provider
+  image:
+    tag: "0.3.0"
   extraEnvVars:
     - name: HTTPS_PROXY
       value: "http://squid-proxy.infra.svc.cluster.local:8888"
