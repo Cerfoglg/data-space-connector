@@ -1077,7 +1077,7 @@ marketplace:
       # onboarding. Seller issuance still uses the provider link documented in
       # doc/MARKETPLACE_INTEGRATION.md.
       - name: BAE_LP_DOME_REGISTER
-        value: https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci
+        value: https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials
     extraVolumeMounts:
       - name: did-priv-key
         mountPath: /certs-did

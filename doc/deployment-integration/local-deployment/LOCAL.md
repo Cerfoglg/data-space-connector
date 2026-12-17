@@ -154,7 +154,7 @@ It comes with 2 preconfigured users:
 The admin-console of keycloak is available at: ```https://keycloak-consumer.127.0.0.1.nip.io:8443```, login with
 the `keycloak-admin`
 The credentials issuance in the account-console is available
-at: ```https://keycloak-consumer.127.0.0.1.nip.io:8443/realms/test-realm/account/oid4vci```, login with the `test-user`
+at: ```https://keycloak-consumer.127.0.0.1.nip.io:8443/realms/test-realm/account/verifiable-credentials```, login with the `test-user`
 
 In order to retrieve an actual credential two ways are available:
 

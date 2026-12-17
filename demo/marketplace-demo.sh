@@ -26,7 +26,7 @@ ENERGY_POLICY_ID="https://mp-operation.org/policy/common/energy-insights-portal"
 EXPECTED_CLIENT_ID="did:web:mp-operations.org"
 PROVIDER_DID="did:web:mp-operations.org"
 CONSUMER_DID="did:web:fancy-marketplace.biz"
-EXPECTED_REGISTER_URL="https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci"
+EXPECTED_REGISTER_URL="https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials"
 
 CHECK_ERRORS=0
 SELECTED_JAVA_HOME=""

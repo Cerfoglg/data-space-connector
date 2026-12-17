@@ -218,8 +218,8 @@ The laptop issuer session and the authorization page opened by the Wallet on the
 
 | Role | Issuer page | Account | Credential to select |
 | --- | --- | --- | --- |
-| Seller | `https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/oid4vci` | `employee@provider.org` / `test` | `user-sd` |
-| Buyer | `https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci` | `employee@consumer.org` / `test` | `marketplace-user-sd` |
+| Seller | `https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials` | `employee@provider.org` / `test` | `user-sd` |
+| Buyer | `https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials` | `employee@consumer.org` / `test` | `marketplace-user-sd` |
 
 These combinations are not interchangeable. No DID or credential needs to be created manually in the Keycloak administration console; the deployment creates the issuers, users, roles, Wallet clients, credential scopes, and holder-proof settings.
 
@@ -229,9 +229,9 @@ The buyer's `marketplace-user-sd` is deliberately reused for the Energy Insights
 
 1. In the proxied laptop browser, open the provider issuer page from the table above.
 2. Sign in as `employee@provider.org` with password `test`.
-3. Open **Verifiable Credentials** and select `user-sd`.
+3. On the **Verifiable Credentials** page, find `user-sd`. Its **Issue to Wallet** link shows the QR.
 4. In the Wallet, open Documents and tap **+** or **Scan QR**.
-5. Generate a fresh QR in Keycloak and scan it immediately. Issuer QRs are valid for about 30 seconds; reload the page if one expires.
+5. Choose **Issue to Wallet** and scan the QR immediately. Issuer QRs are valid for about 30 seconds; reload the page if one expires.
 6. When the Wallet opens provider Keycloak authorization on the phone, sign in again as `employee@provider.org` / `test` and approve the request.
 7. Confirm that the new `LegalPersonCredential` appears in the Wallet.
 
@@ -254,8 +254,8 @@ Creating a catalog and basic offering manually remains useful as a separate UI t
 
 1. In the proxied laptop browser, open the consumer issuer page from the table.
 2. Sign in as `employee@consumer.org` with password `test`.
-3. Open **Verifiable Credentials** and select `marketplace-user-sd`—not the similarly named consumer `user-sd`.
-4. In the Wallet, tap **+** or **Scan QR**, generate a fresh QR, and scan it.
+3. On the **Verifiable Credentials** page, find `marketplace-user-sd`—not the similarly named consumer `user-sd`.
+4. In the Wallet, tap **+** or **Scan QR**. Then choose **Issue to Wallet** in Keycloak and scan the QR.
 5. When consumer Keycloak authorization opens on the phone, sign in again as `employee@consumer.org` / `test` and approve it.
 6. Confirm that a second `LegalPersonCredential` appears in the Wallet.
 

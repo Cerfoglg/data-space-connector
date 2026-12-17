@@ -43,8 +43,8 @@ The seed loads `policyConfig` from [energy-insights-portal.json](../it/src/test/
 
 1. Configure the demo browser to use an **HTTP proxy** at `127.0.0.1:8888` for all requests and open the portless URL `https://marketplace.127.0.0.1.nip.io/`.
 2. With the cluster running, run `./demo/prepare-wallet-apk.sh`, transfer `demo/.state/wallet/EUDI-wallet-FIWARE-local.apk` to the Android phone, and install it. Put the phone on the same network as the laptop and configure its Wi-Fi proxy to the laptop's LAN IP on port `8888`. If the unmodified EUDI Wallet is already installed, uninstall it before this first patched install because the APK signatures differ.
-3. In the proxied browser, sign in to the [provider Keycloak account](https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/oid4vci) as `employee@provider.org` / `test`, issue `user-sd` to the wallet, then use **Login** in the Marketplace and inspect the launched Energy offering.
-4. Sign in to the [consumer Keycloak account](https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci) as `employee@consumer.org` / `test` and issue `marketplace-user-sd`. Use that credential to log in to `https://energy-insights.127.0.0.1.nip.io/` and observe the purchase-required page, then log in to the Marketplace and purchase `M&P Energy Insights Portal Access`.
+3. In the proxied browser, sign in to the [provider Keycloak account](https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials) as `employee@provider.org` / `test`, issue `user-sd` to the wallet, then use **Login** in the Marketplace and inspect the launched Energy offering.
+4. Sign in to the [consumer Keycloak account](https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials) as `employee@consumer.org` / `test` and issue `marketplace-user-sd`. Use that credential to log in to `https://energy-insights.127.0.0.1.nip.io/` and observe the purchase-required page, then log in to the Marketplace and purchase `M&P Energy Insights Portal Access`.
 5. Log in again with the seller credential and advance the product order to `completed`.
 6. Run `./demo/marketplace-demo.sh portal-after`, then refresh the existing portal session to reveal the protected EnergyReport dashboard.
 
@@ -208,12 +208,12 @@ Both commands keep credentials and bearer tokens out of the terminal. Open `http
 
 In order to offer something at the marketplace, the provider needs to issue a credential, containing the "seller"-role to one of its employees.
 
-* Access the provider keycloak at ```https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/oid4vci```
+* Access the provider keycloak at ```https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials```
 * Login with ```employee@provider.org``` - Password: ```test```
 * Open the wallet in the emulator and click on "Scan QR":
   
 ![Wallet - Initial Scan](./img/local/scan_1.png)
-* In Keycloak, goto the "VerifiableCredentials" section and select "user-sd"
+* In Keycloak, goto the "Verifiable Credentials" section and click "Issue to Wallet" next to "user-sd"
 * Move the QR in the camera field and follow the flow (BE AWARE: every QR is only valid for 30s, if it times out, reload the page)
 * When the Wallet opens provider Keycloak authorization on the phone, login again with `employee@provider.org` / `test`; the laptop and phone have separate sessions
 * The credential should now be shown in the "Documents" section of the app:
@@ -260,10 +260,10 @@ Do not purchase that basic offering for the portal demonstration: without the tw
 
 In order to buy, an organization has to issue a credential containing the "customer"-role to one of its employees.
 
-* Access the consumer keycloak at ```https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/oid4vci```
+* Access the consumer keycloak at ```https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials```
 * Login with ```employee@consumer.org``` - Password: ```test```
 * In the wallet, go to the documents section and click on "+"
-* In Keycloak, goto the "VerifiableCredentials" section and select "marketplace-user-sd"
+* In Keycloak, goto the "Verifiable Credentials" section and click "Issue to Wallet" next to "marketplace-user-sd"
 * Move the QR in the camera field and follow the flow (BE AWARE: every QR is only valid for 30s, if it times out, reload the page)
 * When the Wallet opens consumer Keycloak authorization on the phone, login again with `employee@consumer.org` / `test`
 * Both credentials should now be shown in the "Documents" section of the app
