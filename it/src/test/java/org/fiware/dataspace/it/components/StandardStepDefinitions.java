@@ -134,6 +134,29 @@ public class StandardStepDefinitions extends StepDefintions {
     }
 
     /**
+     * Waits until the provider's Scorpio is ready, before {@link #setup()} uses it. Scorpio java-4.1.10 has a race:
+     * an entity that arrives while Contract Management registers its subscriptions can fail the broker's event
+     * handler with a ConcurrentModificationException. Scorpio then stays not ready until its liveness probe
+     * restarts it, about three minutes after a fresh deployment has already been reported as ready.
+     */
+    @Before(value = "@local", order = 1)
+    public void waitForBroker() {
+        Awaitility.await("Scorpio should be ready")
+                .atMost(Duration.ofMinutes(6))
+                .pollInterval(Duration.ofSeconds(2))
+                .ignoreExceptions()
+                .until(() -> {
+                    Request readinessRequest = new Request.Builder()
+                            .get()
+                            .url(MPOperationsEnvironment.SCORPIO_ADDRESS + "/q/health/ready")
+                            .build();
+                    try (Response readinessResponse = HTTP_CLIENT.newCall(readinessRequest).execute()) {
+                        return readinessResponse.isSuccessful();
+                    }
+                });
+    }
+
+    /**
      * Wipes and re-seeds the provider (policies, entities, TM Forum, TIL). Consent and eidas rely on state this
      * removes (the facade's PAP policy and trusted issuers); eventing tests the registration Job's grants and the
      * {@code allowDataSpaceEvents} policy. The reference scenario's provider publishes none of the internal
