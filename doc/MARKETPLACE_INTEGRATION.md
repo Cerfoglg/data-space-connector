@@ -242,7 +242,19 @@ In order to offer something at the marketplace, the provider needs to issue a cr
 * Confirm that the offering is `Launched`
 * Logout
 
-You can create a separate catalog, basic specification, and manual offering afterward if you also want to tour the seller forms. Do not purchase that basic offering for the portal demonstration: without the two entitlement characteristics, completing its order does not provision service access.
+#### Create the offering
+
+This is optional: the portal demonstration uses the seeded offering above. Create one by hand, before logging out, if you also want to tour the seller forms.
+
+* In the marketplace, move to the "My Offerings"-Section
+* Create a Catalog and a ProductSpecification, set both to state "Launched"
+* Create an Offering, referencing the Catalog and Specification.
+    * leave the PricePlan empty, the local environment does not have any payment integration
+    * set Procurement Mode to "manual"
+* Set it also to "Launched"
+* Logout
+
+Do not purchase that basic offering for the portal demonstration: without the two entitlement characteristics, completing its order does not provision service access.
 
 #### Get a credential as "customer" and login to the marketplace
 
