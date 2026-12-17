@@ -127,7 +127,11 @@ decentralizedIam:
             id: x509_san_dns:verifier.mp-operations.org
         server:
           host: https://verifier.mp-operations.org
+          # written by the init container add-browser-wallet-button
+          templateDir: /login-page/
         additionalVolumes:
+          - name: login-page
+            emptyDir: {}
           - name: signing-key
             secret:
               secretName: verifier.mp-operations.org-tls
@@ -135,6 +139,8 @@ decentralizedIam:
           - name: root-ca
             emptyDir: {}
         additionalVolumeMounts:
+          - name: login-page
+            mountPath: /login-page
           - name: signing-key
             mountPath: /signing-key
           # add the cert-manager CA to the system truststore
@@ -164,6 +170,33 @@ decentralizedIam:
               - name: signing-key
                 mountPath: /tmp/ca.crt
                 subPath: ca.crt
+          # Adds the laptop demo's browser wallet to the login page, for people without a wallet app.
+          # It takes the verifier's own page and inserts one link, so there is no copy of the page to
+          # keep current. Its stylesheet is trimmed to a few classes; what it lacks is set inline. The
+          # image has to be the one the verifier runs, which `demo/marketplace-demo.sh check` compares.
+          - name: add-browser-wallet-button
+            image: quay.io/fiware/vcverifier:6.31.1
+            command:
+              - /bin/sh
+            args:
+              - -ec
+              - |
+                cp /app/views/*.html /login-page/
+                cat > /tmp/button.html <<'HTML'
+                <div class="mb-6 space-y-3">
+                    <p class="text-sm text-gray-500 dark:text-gray-400">No wallet app? Use a username and password.</p>
+                    <a id="browser-wallet" href="https://browser-wallet.127.0.0.1.nip.io/login"
+                        class="flex items-center justify-center w-full bg-primary text-white font-bold"
+                        style="padding: 14px 24px; border-radius: 16px;">Continue in this browser</a>
+                    <script>document.getElementById('browser-wallet').search = window.location.search;</script>
+                </div>
+                HTML
+                awk 'NR == FNR { button = button $0 "\n"; next }
+                     /id="presentation-rejected"/ { printf "%s", button }
+                     { print }' /tmp/button.html /app/views/verifier_present_qr_v2.html > /login-page/verifier_present_qr_v2.html
+            volumeMounts:
+              - name: login-page
+                mountPath: /login-page
           - name: register-at-tir
             image: curlimages/curl:8.18.0
             command:
@@ -226,9 +259,13 @@ decentralizedIam:
           # verifier looks up presentation/DCQL configuration by that exact
           # value, so a short alias such as "bae" leaves the login QR without
           # a credential query.
+          #
+          # The Logic Proxy opens the QR page by its path, whatever the type below says. DEEPLINK is
+          # for the browser wallet: it makes /api/v1/authorization answer with a same-device login,
+          # whose result goes straight to the Marketplace instead of to a waiting QR page.
           - id: did:web:mp-operations.org
             defaultOidcScope: "openid learcredential"
-            authorizationType: "FRONTEND_V2"
+            authorizationType: "DEEPLINK"
             oidcScopes:
               "openid learcredential":
                 credentials:
@@ -1693,6 +1730,27 @@ keycloak:
         nodeReRegistrationTimeout: -1
         defaultClientScopes: []
         optionalClientScopes: []
+      # The laptop demo's browser wallet (demo/browser-wallet). Like the phone wallets' clients it is
+      # public, uses PKCE and may request the interactive credential; it signs people in on
+      # Keycloak's own page, so it needs no password grant.
+      - clientId: browser-wallet
+        name: Browser wallet
+        enabled: true
+        publicClient: true
+        standardFlowEnabled: true
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris: ["https://browser-wallet.127.0.0.1.nip.io/callback"]
+        webOrigins: []
+        protocol: openid-connect
+        attributes:
+          oid4vci.enabled: "true"
+          pkce.code.challenge.method: "S256"
+          post.logout.redirect.uris: "https://browser-wallet.127.0.0.1.nip.io/signed-out"
+        fullScopeAllowed: true
+        defaultClientScopes: ["web-origins", "acr", "roles", "profile", "basic", "email"]
+        optionalClientScopes: ["user-sd"]
       - clientId: did:web:mp-operations.org
         description: Client to connect internal operations services
         surrogateAuthRequired: false

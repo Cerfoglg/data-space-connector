@@ -20,6 +20,7 @@ PAP_URL="https://pap-provider.127.0.0.1.nip.io"
 PROVIDER_DATA_URL="https://mp-data-service.127.0.0.1.nip.io"
 PROVIDER_SCORPIO_URL="https://scorpio-provider.127.0.0.1.nip.io"
 PORTAL_URL="https://energy-insights.127.0.0.1.nip.io"
+BROWSER_WALLET_URL="https://browser-wallet.127.0.0.1.nip.io"
 ENERGY_REPORT_ID="urn:ngsi-ld:EnergyReport:fms-1"
 ENERGY_OFFERING_NAME="M&P Energy Insights Portal Access"
 ENERGY_POLICY_ID="https://mp-operation.org/policy/common/energy-insights-portal"
@@ -38,7 +39,8 @@ Usage: demo/marketplace-demo.sh [command] [options]
 
 Commands:
   check                 Verify Marketplace workloads, routing, public config,
-                        credential issuers, Wallet scopes, and verifier request
+                        credential issuers, Wallet scopes, verifier request,
+                        and the browser wallet's sign-in
                         (default; non-destructive)
   seed --reset          Reset Marketplace test data and create three launched
                         offerings: two K8S plans and the Energy Insights portal
@@ -100,6 +102,13 @@ proxy_get() {
   curl --fail --silent --show-error --location \
     --connect-timeout 5 --max-time 30 --insecure \
     --noproxy '' --proxy "$PROXY_URL" "$1"
+}
+
+# Prints where a URL redirects to, without following it.
+proxy_redirect() {
+  curl --silent --output /dev/null --write-out '%{redirect_url}' \
+    --connect-timeout 5 --max-time 30 --insecure \
+    --noproxy '' --proxy "$PROXY_URL" "$1" 2>/dev/null || true
 }
 
 check_workload() {
@@ -246,10 +255,14 @@ wallet_request_uri() {
   printf '%b' "$(printf '%s' "$encoded_uri" | sed 's/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
 
+# The parameters the Marketplace puts on the login page's address.
+marketplace_login_query() {
+  printf 'state=marketplace-check-%s-%s&client_id=did%%3Aweb%%3Amp-operations.org&response_type=code&request_uri=https%%3A%%2F%%2Fmarketplace.127.0.0.1.nip.io%%2Fauth%%2Fvc%%2Frequest.jwt&scope=openid%%20learcredential&nonce=marketplace-check-nonce-%s' \
+    "$(date '+%s')" "$$" "$$"
+}
+
 check_verifier_request() {
-  state="marketplace-check-$(date '+%s')-$$"
-  nonce="marketplace-check-nonce-$$"
-  qr_url="$VERIFIER_URL/api/v2/loginQR?state=$state&client_id=did%3Aweb%3Amp-operations.org&response_type=code&request_uri=https%3A%2F%2Fmarketplace.127.0.0.1.nip.io%2Fauth%2Fvc%2Frequest.jwt&scope=openid%20learcredential&nonce=$nonce"
+  qr_url="$VERIFIER_URL/api/v2/loginQR?$(marketplace_login_query)"
 
   if ! qr_page=$(proxy_get "$qr_url"); then
     fail "Verifier could not generate the Marketplace login QR through Squid"
@@ -341,6 +354,73 @@ check_wallet_authorization_scope() {
   fi
 }
 
+# The login page gets its "Continue in this browser" button from an init container
+# that edits the page of its own verifier image, so both images have to match.
+check_browser_wallet_button() {
+  kubeconfig=$1
+  # shellcheck disable=SC2016
+  images=$(kube "$kubeconfig" -n provider get deployment/verifier -o json 2>/dev/null | jq -r '
+    .spec.template.spec
+    | [(.initContainers[]? | select(.name == "add-browser-wallet-button") | .image), .containers[0].image]
+    | @tsv' 2>/dev/null || true)
+  button_image=$(printf '%s' "$images" | cut -f1)
+  verifier_image=$(printf '%s' "$images" | cut -f2)
+  if [ -n "$verifier_image" ] && [ "$button_image" = "$verifier_image" ]; then
+    ok "Login page is taken from the running verifier version"
+  else
+    fail "Login page comes from ${button_image:-no image} but the verifier runs ${verifier_image:-no image}; align add-browser-wallet-button in k3s/provider.yaml"
+  fi
+}
+
+# Follows the button for one app's own login parameters: the login page shows it,
+# the browser wallet knows the app, and the verifier answers with a same-device login.
+check_browser_wallet_app() {
+  app=$1
+  query=$2
+
+  if proxy_get "$VERIFIER_URL/api/v2/loginQR?$query" 2>/dev/null | grep -q "href=\"$BROWSER_WALLET_URL/login\""; then
+    ok "$app login page offers the browser wallet"
+  else
+    fail "$app login page has no browser wallet button"
+  fi
+
+  wallet_target=$(proxy_redirect "$BROWSER_WALLET_URL/login?$query")
+  case "$wallet_target" in
+    "$BROWSER_WALLET_URL/share?request="*) ok "Browser wallet accepts logins for $app" ;;
+    *) fail "Browser wallet refuses logins for $app (check relyingParties in demo/browser-wallet/values.yaml)" ;;
+  esac
+
+  verifier_target=$(proxy_redirect "$VERIFIER_URL/api/v1/authorization?$query")
+  case "$verifier_target" in
+    openid4vp://*) ok "Verifier starts a same-device login for $app" ;;
+    *) fail "Verifier does not start a same-device login for $app (its service needs authorizationType DEEPLINK)" ;;
+  esac
+}
+
+# Opens the sign-in from inside the wallet's pod, which covers its name resolution, its
+# trust in the demo CA, and its Keycloak clients: Keycloak shows a form only to a client,
+# redirect URI and scope it knows.
+check_browser_wallet_sign_in() {
+  kubeconfig=$1
+  issuers=$(kube "$kubeconfig" -n provider exec deployment/browser-wallet -- \
+    node --input-type=module -e '
+      import { readFileSync } from "node:fs";
+      const { createConfig } = await import("/app/server.js");
+      const { createWallet } = await import("/app/wallet.js");
+      const config = createConfig(JSON.parse(readFileSync(process.env.CONFIG_FILE, "utf8")));
+      for (const issuer of config.issuers) {
+        const { url } = await createWallet({ config }).startSignIn(issuer);
+        const { status } = await fetch(url, { redirect: "manual" });
+        if (status !== 200) throw new Error(`${issuer.id}: HTTP ${status}`);
+        console.log(issuer.id);
+      }' 2>/dev/null | tr '\n' ' ' || true)
+  if [ "$issuers" = "buyer seller " ]; then
+    ok "Browser wallet reaches the buyer and seller username and password pages"
+  else
+    fail "Browser wallet cannot open both sign-in pages (reached: ${issuers:-none})"
+  fi
+}
+
 check_trusted_issuer() {
   did=$1
   issuer=$(proxy_get "$TIL_URL/issuer/$did" 2>/dev/null || true)
@@ -417,6 +497,7 @@ cmd_check() {
   check_workload "$kubeconfig" provider deployment/trusted-issuers-list
   check_workload "$kubeconfig" provider deployment/contract-management
   check_workload "$kubeconfig" provider deployment/energy-insights-portal
+  check_workload "$kubeconfig" provider deployment/browser-wallet
   check_workload "$kubeconfig" provider deployment/provider-tm-forum-api-all-in-one
   check_workload "$kubeconfig" provider deployment/provider-biz-ecosystem-charging-backend
   check_workload "$kubeconfig" provider statefulset/provider-biz-ecosystem-logic-proxy
@@ -453,6 +534,12 @@ cmd_check() {
   check_trusted_issuer "$PROVIDER_DID"
   check_trusted_issuer "$CONSUMER_DID"
   check_verifier_request
+  check_browser_wallet_button "$kubeconfig"
+  check_browser_wallet_app Marketplace "$(marketplace_login_query)"
+  # the portal starts its logins itself, so its own redirect has the parameters
+  portal_login=$(proxy_redirect "$PORTAL_URL/login")
+  check_browser_wallet_app "Energy Insights" "${portal_login#*\?}"
+  check_browser_wallet_sign_in "$kubeconfig"
 
   if [ "$CHECK_ERRORS" -gt 0 ]; then
     error "Marketplace readiness failed with $CHECK_ERRORS error(s)."
@@ -465,6 +552,7 @@ cmd_check() {
   printf 'Browser HTTP proxy:\n  127.0.0.1:8888\n'
   printf 'Manual walkthrough:\n  doc/MARKETPLACE_INTEGRATION.md\n'
   printf 'Start-to-finish MacBook + Android runbook:\n  demo/MARKETPLACE_RUNBOOK.md\n'
+  printf 'Without a wallet app:\n  choose "Continue in this browser" below the login QR\n'
   printf 'Seller issuer:\n  provider Keycloak -> employee@provider.org / test -> user-sd\n'
   printf 'Buyer issuer:\n  consumer Keycloak -> employee@consumer.org / test -> marketplace-user-sd\n'
 }
@@ -625,7 +713,7 @@ portal_before_impl() {
   printf '\nPre-purchase result: PURCHASE POLICY ABSENT (expected)\n'
   printf 'Portal:      %s/\n' "$PORTAL_URL"
   printf 'Marketplace: %s/\n' "$MARKETPLACE_URL"
-  printf 'Open %s/ in the proxied browser, choose Continue with EUDI Wallet,\n' "$PORTAL_URL"
+  printf 'Open %s/ in the proxied browser, choose Sign in,\n' "$PORTAL_URL"
   printf 'and share marketplace-user-sd. The portal should show the purchase-required page.\n'
 }
 

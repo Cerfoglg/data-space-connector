@@ -222,21 +222,21 @@ function layout(title, content, { authenticated = false } = {}) {
 function landingPage(authenticated, marketplaceUrl) {
   const primaryAction = authenticated
     ? `<a class="button" href="/dashboard">View energy dashboard</a>`
-    : `<a class="button" href="/login">Continue with EUDI Wallet</a>`;
+    : `<a class="button" href="/login">Sign in</a>`;
 
   return layout(
     "Welcome",
     `<section>
       <div class="eyebrow">Protected data product</div>
       <h1>Operational energy data, shared with confidence.</h1>
-      <p class="lead">This provider portal uses your EUDI Wallet to verify who you are, then checks whether your organization purchased access in the Marketplace.</p>
+      <p class="lead">This provider portal uses your verifiable credential to check who you are, then whether your organization purchased access in the Marketplace.</p>
       <div class="actions">
         ${primaryAction}
         <a class="button secondary" href="${htmlEscape(marketplaceUrl)}" target="_blank" rel="noopener">Open Marketplace</a>
       </div>
     </section>
     <section class="steps" aria-label="How access works">
-      <div class="step"><strong>1 · Present</strong><span>Scan a QR and share the Legal Person credential already in your Wallet.</span></div>
+      <div class="step"><strong>1 · Present</strong><span>Scan a QR with your wallet app, or continue in the browser with a username and password.</span></div>
       <div class="step"><strong>2 · Verify</strong><span>The connector validates your credential without exposing it to this page.</span></div>
       <div class="step"><strong>3 · Authorize</strong><span>Purchased policy rights determine whether protected energy data is returned.</span></div>
     </section>`,
@@ -287,7 +287,7 @@ function expiredPage() {
       <span class="status denied">Wallet session required</span>
       <h2>Your sign-in session has expired.</h2>
       <p>Present your Wallet credential again to create a fresh, short-lived portal session. Your Marketplace purchase is not affected.</p>
-      <div class="actions"><a class="button" href="/login">Sign in with EUDI Wallet</a></div>
+      <div class="actions"><a class="button" href="/login">Sign in again</a></div>
     </section>`,
   );
 }

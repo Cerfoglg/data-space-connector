@@ -816,6 +816,27 @@ keycloak:
         nodeReRegistrationTimeout: -1
         defaultClientScopes: []
         optionalClientScopes: []
+      # The laptop demo's browser wallet (demo/browser-wallet). Like the phone wallets' clients it is
+      # public, uses PKCE and may request the interactive credential; it signs people in on
+      # Keycloak's own page, so it needs no password grant.
+      - clientId: browser-wallet
+        name: Browser wallet
+        enabled: true
+        publicClient: true
+        standardFlowEnabled: true
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris: ["https://browser-wallet.127.0.0.1.nip.io/callback"]
+        webOrigins: []
+        protocol: openid-connect
+        attributes:
+          oid4vci.enabled: "true"
+          pkce.code.challenge.method: "S256"
+          post.logout.redirect.uris: "https://browser-wallet.127.0.0.1.nip.io/signed-out"
+        fullScopeAllowed: true
+        defaultClientScopes: ["web-origins", "acr", "roles", "profile", "basic", "email"]
+        optionalClientScopes: ["marketplace-user-sd"]
       - clientId: did:web:fancy-marketplace.biz
         enabled: true
         description: Client to connect itself

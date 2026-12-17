@@ -446,7 +446,8 @@ because it removes the order and entitlement.
 The seed currently leaves exactly three launched offerings: two K8S plans and `M&P Energy Insights Portal Access`.
 Both Java and shell assertions hard-code that cardinality; update them together when adding an offering.
 
-The manual Wallet identities are local-development fixtures:
+The manual Wallet identities are local-development fixtures. They work with a wallet app and, without one, through
+**Continue in this browser** on any login page:
 
 - Seller: provider Keycloak, `employee@provider.org` / `test`, credential `user-sd`.
 - Buyer: consumer Keycloak, `employee@consumer.org` / `test`, credential `marketplace-user-sd`.
@@ -594,6 +595,25 @@ For another visible portal, reuse this backend-for-frontend pattern: keep the UI
 server-side, retain the token in a server-side session, and fetch only the protected data through APISIX. Do not expose
 the protected backend through a second public ingress that bypasses the gateway.
 
+### Browser wallet implementation
+
+`demo/browser-wallet/` signs people in with a Keycloak username and password instead of a wallet app (ADR 0019). It is
+packaged and rendered like the portal (`template-browser-wallet` in `pom.xml`); `wallet.js` holds OID4VCI/OID4VP,
+`server.js` routes and sessions, `pages.js` HTML.
+
+- Login page button -> `/login` (the page's own query) -> account choice -> Keycloak code flow with PKCE (client
+  `browser-wallet` in both realms) -> `/share` -> verifier `/api/v1/authorization` -> presentation -> app callback.
+- Open the verifier login only after the sign-in: it expires after 30 s (VCVerifier `sessionExpiry`).
+- `/api/v1/authorization` gives a same-device login only to services with `authorizationType: DEEPLINK`. The
+  Marketplace's service has that type for this reason; its QR page is opened by path and ignores it.
+- The button is inserted by the verifier's init container `add-browser-wallet-button` in `k3s/provider.yaml`. Its image
+  has to match the verifier's version; `marketplace-demo.sh check` compares them after a merge. The page's stylesheet is
+  trimmed: a class it does not use itself has no effect, so look at the rendered page after a change.
+- Keep the allowlist (`relyingParties`), the callback check, the `Origin` check, and the rule that only claims shown on
+  the page are shared. `Referrer-Policy: no-referrer` would break every form (`Origin: null`).
+- The verifier's registration job skips services that already exist, and realm values only apply to a new realm: after
+  changing either, recreate the cluster.
+
 ### Adding another arbitrary protected service
 
 For the least disruptive local demo, reuse `client_id=data-service`, scope `legal`,
@@ -652,6 +672,9 @@ node --check demo/mockservice/server.js
 node --test demo/mockservice/test/server.test.js
 helm lint demo/mockservice
 helm template energy-insights demo/mockservice --namespace provider --skip-tests
+(cd demo/browser-wallet && npm run check && npm test)
+helm lint demo/browser-wallet
+helm template browser-wallet demo/browser-wallet --namespace provider --skip-tests
 ```
 
 For Java/Cucumber or deployment changes, use JDK 17 and the relevant Maven profile/scenario rather than silently

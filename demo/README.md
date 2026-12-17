@@ -90,6 +90,23 @@ Verify the server-side prerequisites, then prepare the concrete Wallet-gated Ene
 
 The final command waits for policy provisioning. Refresh the existing portal session to replace the denied page with the protected EnergyReport dashboard; no second credential or CLI wallet is involved. The former `api-*` command names remain compatibility aliases. The [Marketplace demo runbook](./MARKETPLACE_RUNBOOK.md) provides the exact start-to-finish sequence; the broader [Marketplace integration guide](../doc/MARKETPLACE_INTEGRATION.md) explains the components. The `seed --reset`, `test --reset`, and `prepare --reset` commands remain useful for the K8S entitlement regression examples.
 
+### Sign in without a wallet app
+
+Every login page of the demo has a **Continue in this browser** button below its QR code. It leads to the browser wallet, which signs the person in with a Keycloak username and password, fetches the same credential a phone would hold, and presents it. No phone, proxy on a phone, or prepared APK is needed:
+
+| Role | Choose | Account |
+| --- | --- | --- |
+| Buyer | **Fancy Marketplace** | `employee@consumer.org` / `test` |
+| Seller | **M&P Operations** | `employee@provider.org` / `test` |
+
+The wallet then shows what it is about to share; confirm with **Share and sign in**. It remembers the account for 30 minutes, so the next login needs only that click. To change between buyer and seller, choose **Use another account** there.
+
+The service is [`browser-wallet/`](./browser-wallet), a dependency-free Node application packaged like the portal and deployed with it. Its [`values.yaml`](./browser-wallet/values.yaml) lists the organisations people can sign in with and the only apps it starts a login for; a new app has to be added there. Keys and credentials stay in the memory of its single replica, so a restart signs everybody out. Because they are on the server and not on a person's device, use it only with demo identities. [ADR 0019](../doc/adr/0019-browser-wallet-for-the-laptop-demo.md) records why it works this way.
+
+`demo/marketplace-demo.sh check` covers the button, the wallet's sign-in pages, and the login of both apps. The `helm-install` profile deploys neither the portal nor the browser wallet, so the button leads nowhere there.
+
+### Sign in with an Android wallet
+
 Before using an Android wallet against the local certificates, create the CA-aware development APK while the cluster is running:
 
 ```bash

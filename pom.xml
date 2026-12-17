@@ -278,6 +278,22 @@
                             <additionalArguments>--name-template=energy-insights --namespace=provider --skip-tests</additionalArguments>
                         </configuration>
                     </execution>
+                    <!-- the demo's browser wallet, which replaces the wallet app with a username and
+                         password; deployed like the portal above -->
+                    <execution>
+                        <id>template-browser-wallet</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>template</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${deploy.template.skip}</skip>
+                            <chartDirectory>${main.basedir}/demo/browser-wallet</chartDirectory>
+                            <templateGenerateName>true</templateGenerateName>
+                            <templateOutputDir>${project.build.directory}/rendered/participants/browser-wallet</templateOutputDir>
+                            <additionalArguments>--name-template=browser-wallet --namespace=provider --skip-tests</additionalArguments>
+                        </configuration>
+                    </execution>
                     <!-- the consent authority, a second connector release in the trust-anchor
                          namespace; switched on by the `consent` and `eventing` profiles -->
                     <execution>

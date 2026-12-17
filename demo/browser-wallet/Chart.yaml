@@ -1,0 +1,6 @@
+apiVersion: v2
+name: browser-wallet
+description: Username and password sign-in for the local FIWARE Data Space Connector demo, backed by real credentials
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

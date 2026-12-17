@@ -2,6 +2,8 @@
 
 This is the canonical start-to-finish procedure for recreating the local FIWARE Data Space Connector demonstration, issuing the two Marketplace credentials to an Android EUDI Wallet, buying access to the Energy Insights portal, and proving that its dashboard becomes visible only after provider fulfilment. Run every shell command from the repository root.
 
+**No Android phone?** Skip sections 4, 6, 7, 8, and 10. Wherever a step says to scan a QR and share a credential, [continue in the browser](#continue-in-the-browser-instead-of-scanning) with a username and password instead.
+
 The environment and identities in this guide are for local development only. Do not use the prepared Wallet APK, test accounts, proxy, or credentials for production or personal identity data.
 
 ## 1. Check the laptop
@@ -60,7 +62,7 @@ First run the non-destructive readiness check:
 ./demo/marketplace-demo.sh check
 ```
 
-It verifies the workloads, portless proxy routes, Marketplace configuration, trusted issuers, verifier credential query, holder-proof metadata, and that each `wallet-dev` client can request its Marketplace credential scope. Its verifier/PAR probes create only short-lived authorization state; they do not change Marketplace fixture data. Do not continue until it reports:
+It verifies the workloads, portless proxy routes, Marketplace configuration, trusted issuers, verifier credential query, holder-proof metadata, that each `wallet-dev` client can request its Marketplace credential scope, and that the browser wallet can sign in to both apps. Its verifier/PAR probes create only short-lived authorization state; they do not change Marketplace fixture data. Do not continue until it reports:
 
 ```text
 Marketplace is ready for the documented wallet demonstration.
@@ -183,6 +185,16 @@ In this local profile, **Register** is a shortcut to the consumer Keycloak crede
 
 The browser may show certificate warnings for the local Marketplace, provider/consumer Keycloak, or verifier hostnames. Accept them only for this local demo. If a login QR does not render, check for an unaccepted warning in another tab or request.
 
+### Continue in the browser instead of scanning
+
+The Marketplace and the portal show the same login page. Below its QR code, choose **Continue in this browser**, then:
+
+1. Choose the account. For every buyer step choose **Fancy Marketplace**, for every seller step **M&P Operations**.
+2. Sign in on the Keycloak page: the buyer is `employee@consumer.org` / `test`, the seller `employee@provider.org` / `test`. There is no hurry; the timer on the QR page does not apply here.
+3. Check what is shared and choose **Share and sign in**. The wallet fetched the same credential a phone would hold, so policies, denial, and purchase behave the same.
+
+The wallet remembers the account for 30 minutes. When a step changes from buyer to seller or back, log out of the Marketplace and choose **Use another account** on the share page.
+
 ## 6. Configure the Galaxy phone proxy
 
 The phone must use the Mac's LAN address, not `127.0.0.1`—on a phone, that address means the phone itself.
@@ -272,7 +284,7 @@ It should end with `Pre-purchase result: PURCHASE POLICY ABSENT (expected)`.
 Now show the denial in the actual service UI:
 
 1. In the same proxied laptop browser, open `https://energy-insights.127.0.0.1.nip.io/`.
-2. Choose **Continue with EUDI Wallet**.
+2. Choose **Sign in**.
 3. Scan the fresh portal QR using the Wallet's online/authentication QR function.
 4. Share the consumer-issued `marketplace-user-sd` credential.
 5. Wait for the laptop browser to continue to the dashboard route. Identity verification succeeds, but the page says that portal access has not been purchased. Leave this tab and session open.
@@ -315,7 +327,7 @@ When it reports `Post-purchase result: PURCHASE POLICY INSTALLED`, return to the
 - consumption: 94 kWh
 - renewable share: 62%
 
-No second QR is needed while the portal session remains valid. If the portal pod restarted or you logged out, return to `/`, choose **Continue with EUDI Wallet**, and share the same `marketplace-user-sd` credential again. At this point the demonstration has shown human credential issuance, Wallet-based commerce, provider fulfilment, policy provisioning, denial before purchase, and visible service access afterward.
+No second QR is needed while the portal session remains valid. If the portal pod restarted or you logged out, return to `/`, choose **Sign in**, and share the same `marketplace-user-sd` credential again. At this point the demonstration has shown human credential issuance, Wallet-based commerce, provider fulfilment, policy provisioning, denial before purchase, and visible service access afterward.
 
 ## 14. Troubleshooting
 
@@ -332,7 +344,9 @@ Always start with:
 | `CertPathValidatorException: Trust anchor for certification path not found` | The Wallet is stock or contains an old cluster CA. Rebuild it against the currently running cluster and install `demo/.state/wallet/EUDI-wallet-FIWARE-local.apk`. Adding a Galaxy user CA does not fix the stock app. |
 | `The requested document is not available in your EUDI Wallet` | The Marketplace requested a current `LegalPersonCredential` that the Wallet does not have. Issue the matching seller or buyer credential from the table, then scan a new Marketplace login QR. |
 | `Oops, something went wrong` after successful Keycloak login | Check the full issuer/account/credential combination, sign out any cached wrong identity, and generate a fresh QR. Run `marketplace-demo.sh check`; it validates both Wallet scopes and JWK/ES256 proof metadata. A cluster created from older configuration must be recreated. |
-| QR scan fails or times out | Issuer, Marketplace, and portal QRs are short-lived. Reload the issuer page or restart Login/Continue with EUDI Wallet and scan only the newly generated QR. |
+| QR scan fails or times out | Issuer, Marketplace, and portal QRs are short-lived. Reload the issuer page or restart Login/Sign in and scan only the newly generated QR. |
+| Browser wallet says the sign-in is no longer open | Its pod restarted, 30 minutes passed, or Back was used after a finished login. Start again with Login/Sign in in the app. |
+| Browser wallet signs in as the wrong role | It still holds the previous account. Choose **Use another account** on its share page. If the app is already open as the wrong role, log out there first. |
 | Phone cannot reach Keycloak or the verifier | The phone proxy host must be the Mac LAN IP, never `127.0.0.1`. Check same-Wi-Fi connectivity, client isolation, VPN, mobile-data fallback, and the Mac firewall on TCP `8888`. |
 | Portal callback does not finish | Use the portless `https://energy-insights.127.0.0.1.nip.io/` URL through Squid. A tab opened directly on `:8443` cannot complete the configured portless callback. Start `/login` again rather than reusing the previous QR. |
 | Portal asks you to log in again | Its session expired, you logged out, or the single demo pod restarted and cleared its in-memory sessions. Return to `/` and present the same `marketplace-user-sd` credential again. |

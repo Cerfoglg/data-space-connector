@@ -1,0 +1,15 @@
+{
+  "name": "browser-wallet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Username and password sign-in for the local FIWARE Data Space Connector demo, backed by real credentials",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check wallet.js && node --check pages.js",
+    "test": "node --test"
+  }
+}

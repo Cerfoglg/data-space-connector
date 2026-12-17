@@ -1,0 +1,92 @@
+# sessions, keys and credentials live in memory, so there is exactly one replica
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: browser-wallet
+
+image:
+  repository: node
+  tag: 22-alpine
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 3000
+
+ingress:
+  enabled: true
+  className: ""
+  annotations:
+    cert-manager.io/cluster-issuer: selfsigned-issuer
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/common-name: browser-wallet.127.0.0.1.nip.io
+    cert-manager.io/alt-names: browser-wallet.127.0.0.1.nip.io
+    traefik.ingress.kubernetes.io/router.tls: "true"
+  host: browser-wallet.127.0.0.1.nip.io
+  tls:
+    secretName: browser-wallet.127.0.0.1.nip.io-tls
+
+# Secret whose ca.crt signed the certificates of the Keycloaks. Empty where those are publicly trusted.
+caSecretName: browser-wallet.127.0.0.1.nip.io-tls
+
+# Served to the wallet as JSON. There are no secrets in it: its Keycloak clients are public and use PKCE.
+config:
+  publicBaseUrl: https://browser-wallet.127.0.0.1.nip.io
+  # how the verifier names itself, and where the wallet reaches it
+  verifierPublicUrl: https://verifier.mp-operations.org
+  verifierInternalUrl: http://verifier:3000
+  sessionTtlMs: 1800000
+  fetchTimeoutMs: 10000
+  # the organisations a person can sign in with, and the credential each one issues to them
+  issuers:
+    - id: buyer
+      title: Fancy Marketplace
+      description: "The buyer. Sign in to order products and to open what you bought."
+      realmUrl: https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm
+      clientId: browser-wallet
+      credential: marketplace-user-sd
+    - id: seller
+      title: M&P Operations
+      description: "The seller. Sign in to offer products and to complete orders."
+      realmUrl: https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm
+      clientId: browser-wallet
+      credential: user-sd
+  # The only apps a login is started for. An app names the page that receives the login either itself
+  # (callbackUrl) or through a signed request object at requestUri; callbackUrl is checked either way.
+  relyingParties:
+    - name: M&P Operations Marketplace
+      homeUrl: https://marketplace.127.0.0.1.nip.io/
+      clientId: did:web:mp-operations.org
+      requestUri: https://marketplace.127.0.0.1.nip.io/auth/vc/request.jwt
+      callbackUrl: https://marketplace.127.0.0.1.nip.io/auth/vc/callback
+    - name: Energy Insights
+      homeUrl: https://energy-insights.127.0.0.1.nip.io/
+      clientId: data-service
+      callbackUrl: https://energy-insights.127.0.0.1.nip.io/auth/callback
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 48Mi
+  limits:
+    cpu: 200m
+    memory: 160Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
