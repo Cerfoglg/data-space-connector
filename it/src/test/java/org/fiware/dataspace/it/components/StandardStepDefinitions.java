@@ -54,8 +54,8 @@ public class StandardStepDefinitions extends StepDefintions {
     private static final String GRANT_TYPE_VP_TOKEN = "vp_token";
     private static final String RESPONSE_TYPE_DIRECT_POST = "direct_post";
     private static final String ENERGY_REPORT_ENTITY_ID = "urn:ngsi-ld:EnergyReport:fms-1";
-    private static final String MARKETPLACE_ADDRESS = "https://marketplace.127.0.0.1.nip.io";
-    private static final String ENERGY_PORTAL_ADDRESS = "https://energy-insights.127.0.0.1.nip.io";
+    private static final String MARKETPLACE_ADDRESS = DemoSettings.publicAddress("marketplace");
+    private static final String ENERGY_PORTAL_ADDRESS = DemoSettings.publicAddress("energy-insights");
     private static final String ENERGY_PORTAL_PRODUCT_SPEC_NAME = "M&P Energy Insights Portal";
     private static final String ENERGY_PORTAL_OFFERING_NAME = "M&P Energy Insights Portal Access";
     private static final String ENERGY_PORTAL_POLICY_ID = "https://mp-operation.org/policy/common/energy-insights-portal";

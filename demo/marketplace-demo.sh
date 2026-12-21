@@ -13,21 +13,27 @@ LOCAL_MARKETPLACE_FEATURE="$REPO_ROOT/it/src/test/resources/it/local_marketplace
 IT_KUBECONFIG="$REPO_ROOT/it/target/k3s.yaml"
 LOCAL_KUBECONFIG="$REPO_ROOT/target/k3s.yaml"
 PROXY_URL="http://127.0.0.1:8888"
-MARKETPLACE_URL="https://marketplace.127.0.0.1.nip.io"
-VERIFIER_URL="https://verifier.mp-operations.org"
+
+# The hosts a browser opens move with the demo's domain (demo/vm.env); the others never do.
+# Every check below still goes through Squid, which reaches all of them under either name.
+# shellcheck source=demo/demo-settings.sh
+. "$SCRIPT_DIR/demo-settings.sh"
+demo_load_settings || exit 2
+MARKETPLACE_URL="https://$DEMO_MARKETPLACE_HOST"
+VERIFIER_URL="https://$DEMO_VERIFIER_HOST"
+PORTAL_URL="https://$DEMO_PORTAL_HOST"
+BROWSER_WALLET_URL="https://$DEMO_WALLET_HOST"
 TIL_URL="https://til-provider.127.0.0.1.nip.io"
 PAP_URL="https://pap-provider.127.0.0.1.nip.io"
 PROVIDER_DATA_URL="https://mp-data-service.127.0.0.1.nip.io"
 PROVIDER_SCORPIO_URL="https://scorpio-provider.127.0.0.1.nip.io"
-PORTAL_URL="https://energy-insights.127.0.0.1.nip.io"
-BROWSER_WALLET_URL="https://browser-wallet.127.0.0.1.nip.io"
 ENERGY_REPORT_ID="urn:ngsi-ld:EnergyReport:fms-1"
 ENERGY_OFFERING_NAME="M&P Energy Insights Portal Access"
 ENERGY_POLICY_ID="https://mp-operation.org/policy/common/energy-insights-portal"
 EXPECTED_CLIENT_ID="did:web:mp-operations.org"
 PROVIDER_DID="did:web:mp-operations.org"
 CONSUMER_DID="did:web:fancy-marketplace.biz"
-EXPECTED_REGISTER_URL="https://keycloak-consumer.127.0.0.1.nip.io/realms/test-realm/account/verifiable-credentials"
+EXPECTED_REGISTER_URL="https://$DEMO_KEYCLOAK_CONSUMER_HOST/realms/test-realm/account/verifiable-credentials"
 
 CHECK_ERRORS=0
 SELECTED_JAVA_HOME=""
@@ -257,8 +263,8 @@ wallet_request_uri() {
 
 # The parameters the Marketplace puts on the login page's address.
 marketplace_login_query() {
-  printf 'state=marketplace-check-%s-%s&client_id=did%%3Aweb%%3Amp-operations.org&response_type=code&request_uri=https%%3A%%2F%%2Fmarketplace.127.0.0.1.nip.io%%2Fauth%%2Fvc%%2Frequest.jwt&scope=openid%%20learcredential&nonce=marketplace-check-nonce-%s' \
-    "$(date '+%s')" "$$" "$$"
+  printf 'state=marketplace-check-%s-%s&client_id=did%%3Aweb%%3Amp-operations.org&response_type=code&request_uri=https%%3A%%2F%%2F%s%%2Fauth%%2Fvc%%2Frequest.jwt&scope=openid%%20learcredential&nonce=marketplace-check-nonce-%s' \
+    "$(date '+%s')" "$$" "$DEMO_MARKETPLACE_HOST" "$$"
 }
 
 check_verifier_request() {
@@ -300,7 +306,7 @@ check_credential_issuer() {
   if [ "$participant" = consumer ]; then
     credential_name=marketplace-user-sd
   fi
-  metadata_url="https://keycloak-$participant.127.0.0.1.nip.io/realms/test-realm/.well-known/openid-credential-issuer"
+  metadata_url="https://keycloak-$participant.$DSC_DEMO_BASE_DOMAIN/realms/test-realm/.well-known/openid-credential-issuer"
   metadata=$(proxy_get "$metadata_url" 2>/dev/null || true)
   if printf '%s\n' "$metadata" | jq -e \
     ".credential_configurations_supported[\"$credential_name\"] as \$credential
@@ -321,7 +327,7 @@ check_wallet_authorization_scope() {
     credential_name=marketplace-user-sd
   fi
 
-  authorization_metadata_url="https://keycloak-$participant.127.0.0.1.nip.io/realms/test-realm/.well-known/openid-configuration"
+  authorization_metadata_url="https://keycloak-$participant.$DSC_DEMO_BASE_DOMAIN/realms/test-realm/.well-known/openid-configuration"
   authorization_metadata=$(proxy_get "$authorization_metadata_url" 2>/dev/null || true)
   par_url=$(printf '%s\n' "$authorization_metadata" | jq -r \
     '.pushed_authorization_request_endpoint // empty' 2>/dev/null || true)
@@ -523,8 +529,8 @@ cmd_check() {
   public_config=$(proxy_get "$MARKETPLACE_URL/config" 2>/dev/null || true)
   assert_json "$public_config" '.siop.enabled == true' "Marketplace wallet login is enabled"
   assert_json "$public_config" ".siop.clientID == \"$EXPECTED_CLIENT_ID\"" "Marketplace uses client ID $EXPECTED_CLIENT_ID"
-  assert_json "$public_config" '.siop.verifierHost == "https://verifier.mp-operations.org"' "Marketplace uses the local verifier route"
-  assert_json "$public_config" '.siop.callbackURL == "https://marketplace.127.0.0.1.nip.io/auth/vc/callback"' "Marketplace callback is the portless proxied URL"
+  assert_json "$public_config" ".siop.verifierHost == \"$VERIFIER_URL\"" "Marketplace uses the verifier at $DEMO_VERIFIER_HOST"
+  assert_json "$public_config" ".siop.callbackURL == \"$MARKETPLACE_URL/auth/vc/callback\"" "Marketplace callback is its portless URL"
   assert_json "$public_config" '.purchaseEnabled == true' "Marketplace purchase flow is enabled"
   assert_json "$public_config" '.dataSpaceEnabled == true' "Marketplace Data Space mode is enabled"
   assert_json "$public_config" ".domeRegister == \"$EXPECTED_REGISTER_URL\"" "Register points to local buyer credential onboarding"
@@ -549,6 +555,14 @@ cmd_check() {
   fi
 
   ok "Marketplace is ready for the documented wallet demonstration."
+  if [ "$DEMO_PUBLIC" = true ]; then
+    printf '\nDeployed for %s. With the edge proxy running (demo/vm-demo.sh edge up):\n' "$DSC_DEMO_BASE_DOMAIN"
+    printf '  %s/\n  %s/\n' "$MARKETPLACE_URL" "$PORTAL_URL"
+    printf 'Sign in with "Continue in this browser" below the login QR:\n'
+    printf '  buyer  employee@consumer.org\n  seller employee@provider.org\n'
+    printf 'Their password is DSC_DEMO_USER_PASSWORD in demo/vm.env. Runbook:\n  demo/VM.md\n'
+    return 0
+  fi
   printf '\nInteractive browser URL (proxy must be enabled):\n  %s/\n' "$MARKETPLACE_URL"
   printf 'Energy Insights portal (same browser proxy):\n  %s/\n' "$PORTAL_URL"
   printf 'Browser HTTP proxy:\n  127.0.0.1:8888\n'

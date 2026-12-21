@@ -540,6 +540,8 @@ For a repeatable laptop demo, the repository also includes a portable runner tha
 
 See the [laptop demo runner guide](./demo/README.md) for the walkthrough and troubleshooting commands.
 
+To let other people try the demo from their own computers, with a browser and an account you hand out, [run it on a virtual machine](./demo/VM.md).
+
 With the cluster running, verify and prepare the interactive Marketplace example with:
 
 ```shell

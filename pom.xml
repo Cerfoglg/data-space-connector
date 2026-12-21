@@ -66,6 +66,15 @@
         <deploy.consumer.values>${main.basedir}/k3s/consumer.yaml</deploy.consumer.values>
         <!-- manifests applied in the provider namespace before its release (Secrets, volumes) -->
         <deploy.provider.manifests>${main.basedir}/k3s/provider</deploy.provider.manifests>
+        <!-- the cluster's own plumbing: CoreDNS, Traefik and Squid -->
+        <deploy.infra.manifests>${main.basedir}/k3s/infra</deploy.infra.manifests>
+        <!-- The interface the cluster's ports are published on, as `<ip>:`; all of them when
+             empty. The Kubernetes API port is always published on every interface. -->
+        <deploy.portAddress></deploy.portAddress>
+        <!-- extra helm arguments for the portal and the browser wallet of the demo (demo/),
+             e.g. the values demo/vm/render.sh writes for a public domain -->
+        <deploy.energyInsights.args></deploy.energyInsights.args>
+        <deploy.browserWallet.args></deploy.browserWallet.args>
         <deploy.prometheus.values></deploy.prometheus.values>
         <deploy.gaiaxInfra>false</deploy.gaiaxInfra>
         <!-- the same switch for the k3s-maven-plugin, which only takes a skip flag -->
@@ -275,7 +284,7 @@
                             <chartDirectory>${main.basedir}/demo/mockservice</chartDirectory>
                             <templateGenerateName>true</templateGenerateName>
                             <templateOutputDir>${project.build.directory}/rendered/participants/energy-insights</templateOutputDir>
-                            <additionalArguments>--name-template=energy-insights --namespace=provider --skip-tests</additionalArguments>
+                            <additionalArguments>--name-template=energy-insights --namespace=provider --skip-tests ${deploy.energyInsights.args}</additionalArguments>
                         </configuration>
                     </execution>
                     <!-- the demo's browser wallet, which replaces the wallet app with a username and
@@ -291,7 +300,7 @@
                             <chartDirectory>${main.basedir}/demo/browser-wallet</chartDirectory>
                             <templateGenerateName>true</templateGenerateName>
                             <templateOutputDir>${project.build.directory}/rendered/participants/browser-wallet</templateOutputDir>
-                            <additionalArguments>--name-template=browser-wallet --namespace=provider --skip-tests</additionalArguments>
+                            <additionalArguments>--name-template=browser-wallet --namespace=provider --skip-tests ${deploy.browserWallet.args}</additionalArguments>
                         </configuration>
                     </execution>
                     <!-- the consent authority, a second connector release in the trust-anchor
@@ -321,10 +330,10 @@
                     <portKubeApi>${k3s.kubeApi.port}</portKubeApi>
                     <portBindings>
                         <!-- Traefik http & https-->
-                        <portBinding>8080:8080</portBinding>
-                        <portBinding>8443:8443</portBinding>
+                        <portBinding>${deploy.portAddress}8080:8080</portBinding>
+                        <portBinding>${deploy.portAddress}8443:8443</portBinding>
                         <!-- Squid proxy -->
-                        <portBinding>8888:8888</portBinding>
+                        <portBinding>${deploy.portAddress}8888:8888</portBinding>
                     </portBindings>
                 </configuration>
                 <executions>
@@ -387,7 +396,7 @@
                         </goals>
                         <configuration>
                             <skipApply>${deploy.template.skip}</skipApply>
-                            <manifests>${main.basedir}/k3s/infra</manifests>
+                            <manifests>${deploy.infra.manifests}</manifests>
                             <timeout>500</timeout>
                         </configuration>
                     </execution>

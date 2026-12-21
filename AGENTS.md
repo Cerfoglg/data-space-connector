@@ -343,6 +343,7 @@ Cluster-wide pieces (cert-manager, the Mongo and Postgres operators, the demo CA
 - Project overview and component architecture: `README.md`
 - General local deployment: `doc/deployment-integration/local-deployment/LOCAL.md`
 - Laptop runner reference: `demo/README.md`
+- The demo on a virtual machine, for other people to try: `demo/VM.md` (ADR 0020)
 - Canonical MacBook + Android Marketplace walkthrough: `demo/MARKETPLACE_RUNBOOK.md`
 - Marketplace component details: `doc/MARKETPLACE_INTEGRATION.md`
 - Provider deployment configuration: `doc/deployment-integration/roles/provider/README.md`
@@ -607,7 +608,8 @@ packaged and rendered like the portal (`template-browser-wallet` in `pom.xml`); 
   them. Keycloak answers for whoever still has a session, ignoring `login_hint`, and refuses accounts without the
   credential without naming them; either way the wrong person would be signed in or blamed.
 - An account needs the client roles and an entry on its **Verifiable credentials** tab. Only users in the realm values get
-  that entry automatically (`wallets.issueCredentialsToUsers`); see "Add demo accounts" in `demo/README.md`.
+  that entry automatically (`wallets.issueCredentialsToUsers`). `demo/demo-accounts.sh add` makes an account in the
+  running demo by copying the stock `employee` of the company; see "Add demo accounts" in `demo/README.md`.
 - Open the verifier login only after the sign-in: it expires after 30 s (VCVerifier `sessionExpiry`).
 - `/api/v1/authorization` gives a same-device login only to services with `authorizationType: DEEPLINK`. The
   Marketplace's service has that type for this reason; its QR page is opened by path and ignores it.
@@ -618,6 +620,39 @@ packaged and rendered like the portal (`template-browser-wallet` in `pom.xml`); 
   the page are shared. `Referrer-Policy: no-referrer` would break every form (`Origin: null`).
 - The verifier's registration job skips services that already exist, and realm values only apply to a new realm: after
   changing either, recreate the cluster.
+
+### The demo on a virtual machine
+
+`demo/VM.md` is the runbook and ADR 0020 the reasoning. The cluster is the laptop's; a public domain only changes what
+a browser opens.
+
+- `demo/demo-settings.sh` is sourced by every demo script. It reads `DSC_DEMO_BASE_DOMAIN`, `DSC_DEMO_USER_PASSWORD`,
+  `DSC_DEMO_TLS` and `DSC_DEMO_ACME_EMAIL` from the environment, then from `demo/vm.env` (not committed), and falls back
+  to the laptop's values. `DemoSettings.java` reads the first two for the seed. With nothing set, nothing changes: keep
+  it that way, and do not leave a `demo/vm.env` on a laptop.
+- Only six hosts move to `<name>.<domain>`: `marketplace`, `energy-insights`, `browser-wallet`, `verifier`,
+  `keycloak-consumer`, `keycloak-provider`. DIDs and every other host keep their laptop names, and scripts still reach
+  all of them through Squid. A new host that a browser opens has to be added in three places: `demo-settings.sh`,
+  `demo/vm/render.sh` and `write_caddyfile` in `demo/vm-demo.sh`.
+- `demo/vm/render.sh` writes the renamed values and the cluster's DNS rewrite to `demo/.state/render`; `local-demo.sh
+  run` hands them to Maven through the `deploy.*` properties of `pom.xml`. Do not edit the rendered files, and do not
+  add the public names to `k3s/*.yaml`.
+- The edge proxy (`demo/vm-demo.sh edge`, container `dsc-demo-edge`, state in `demo/.state/edge`) is an allowlist for
+  those six hosts and the only thing that may listen on a public interface. Never publish Traefik or Squid: the policy,
+  trust, catalogue and management APIs behind them have no login. Of the Keycloaks only the sign-in and sign-out
+  pages and `/resources/*` are forwarded: the realm values carry service-account secrets, so the token, credential,
+  account and admin endpoints must stay inside. `demo/vm-demo.sh check` proves both the allowlist and the refusals;
+  extend it with the edge.
+- With a public domain the cluster's ports 8080, 8443 and 8888 bind to `127.0.0.1` (`deploy.portAddress`). The plugin
+  cannot do that for the Kubernetes API port 6443, which is why the runbook requires a firewall.
+- `render.sh` replaces the fixture password `test` in the realm values with `DSC_DEMO_USER_PASSWORD`. It matches the
+  exact line `"value": "test"`; keep new fixture accounts in that form.
+- The domain and the password are written into the realms and the verifier's registrations when a cluster is created.
+  Changing either takes `vm-demo.sh down` and `up`.
+- Rehearse on a laptop with `DSC_DEMO_SETTINGS_FILE=<file>` pointing at settings for `dsc-demo.localhost` and
+  `DSC_DEMO_TLS=internal`; browsers resolve that domain to the machine itself. The edge then serves certificates of its
+  own CA, so drive a browser that ignores certificate errors and uses no proxy.
+- A wallet app on a phone is not supported there: the DIDs and status lists are not published.
 
 ### Adding another arbitrary protected service
 
@@ -673,6 +708,7 @@ Run checks proportional to the files changed. Common commands are:
 ```shell
 git diff --check
 bash -n demo/local-demo.sh demo/marketplace-demo.sh demo/prepare-wallet-apk.sh
+bash -n demo/demo-settings.sh demo/demo-accounts.sh demo/vm-demo.sh demo/vm/render.sh demo/vm/bootstrap.sh
 node --check demo/mockservice/server.js
 node --test demo/mockservice/test/server.test.js
 helm lint demo/mockservice

@@ -47,7 +47,7 @@ public class ScriptHelper {
     private static final String OIDC_WELL_KNOWN_PATH = "/.well-known/openid-configuration";
 
     /** Default password for test users in the local deployment. */
-    private static final String TEST_USER_PASSWORD = "test";
+    private static final String TEST_USER_PASSWORD = DemoSettings.userPassword();
 
     /** Default Keycloak realm used in the local deployment. */
     private static final String TEST_REALM = "test-realm";

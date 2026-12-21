@@ -12,7 +12,7 @@ public abstract class FancyMarketplaceEnvironment {
 	public static final String CONSUMER_DID = "did:web:fancy-marketplace.biz";
 
 	/** The base URL of the consumer's Keycloak identity provider. */
-	public static final String CONSUMER_KEYCLOAK_ADDRESS = "https://keycloak-consumer.127.0.0.1.nip.io";
+	public static final String CONSUMER_KEYCLOAK_ADDRESS = DemoSettings.publicAddress("keycloak-consumer");
 
 	public static final String CONSUMER_TPP_ADDRESS = "http://rainbow-consumer.127.0.0.1.nip.io:8080/api/v1/callbacks";
 
@@ -27,7 +27,7 @@ public abstract class FancyMarketplaceEnvironment {
 	/** The username for the representative test user at the consumer organization, used in marketplace flows. */
 	public static final String REPRESENTATIVE_USER_NAME = "representative";
 
-	private static final String TEST_USER_PASSWORD = "test";
+	private static final String TEST_USER_PASSWORD = DemoSettings.userPassword();
 
 	/**
 	 * Returns an access token to be used with Keycloak.

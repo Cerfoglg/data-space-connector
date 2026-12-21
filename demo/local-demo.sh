@@ -20,6 +20,10 @@ LOCAL_KUBECONFIG="$REPO_ROOT/target/k3s.yaml"
 K3S_CONTAINER="k3s-maven-plugin"
 CONTAINER_OWNER_PATH="/tmp/fiware-dsc-demo-owner"
 HELM_VERSION="3.17.3"
+RENDER_DIR="$STATE_DIR/render"
+
+# shellcheck source=demo/demo-settings.sh
+. "$SCRIPT_DIR/demo-settings.sh"
 
 DOCTOR_ERRORS=0
 DOCTOR_WARNINGS=0
@@ -51,6 +55,9 @@ Commands:
 
 Environment:
   DSC_DEMO_JAVA_HOME  Explicit JDK home for Maven. JDK 17 is auto-selected when found.
+
+A deployment for other people, under a public domain, is configured in demo/vm.env
+and driven by demo/vm-demo.sh; see demo/VM.md.
 EOF
 }
 
@@ -529,6 +536,9 @@ cmd_doctor() {
 
   info "Checking FIWARE Data Space Connector prerequisites"
   info "Repository: $REPO_ROOT"
+  if [ "$DEMO_PUBLIC" = true ]; then
+    info "Public domain: $DSC_DEMO_BASE_DOMAIN (the cluster's ports are published on 127.0.0.1 only)"
+  fi
 
   if select_java_runtime; then
     java_major=${SELECTED_JAVA_VERSION%%.*}
@@ -875,6 +885,27 @@ persist_active_log() {
 }
 
 print_endpoints() {
+  if [ "$DEMO_PUBLIC" = true ]; then
+    cat <<EOF
+
+The cluster is deployed for $DSC_DEMO_BASE_DOMAIN, with its ports on 127.0.0.1 only.
+Nobody outside this machine reaches it until the edge proxy runs:
+  ./demo/vm-demo.sh edge up
+
+From this machine, or through an SSH tunnel to its port 8888, every host of the
+demo answers through the Squid proxy at 127.0.0.1:8888, the public ones too:
+  https://$DEMO_MARKETPLACE_HOST/
+  https://pap-provider.$DEMO_LAPTOP_DOMAIN/policy
+
+Then run:
+  ./demo/marketplace-demo.sh check
+  ./demo/marketplace-demo.sh portal-prepare --reset
+
+Runbook for a deployment on a virtual machine:
+  demo/VM.md
+EOF
+    return
+  fi
   cat <<'EOF'
 
 Useful endpoints (self-signed TLS; use curl -k):
@@ -922,6 +953,24 @@ cmd_run() {
     error "Could not initialize checkout ownership state in $(display_path "$STATE_DIR")."
     return 1
   fi
+  # For a public domain the participants, the demo's own charts and the cluster's DNS are rendered
+  # with the public host names, and the ports stay on the loopback interface: the edge proxy of
+  # demo/vm-demo.sh is the only way in from outside.
+  set -- -Dhelm.version="$HELM_VERSION" -Dcucumber.features=classpath:it/local_deployment.feature
+  if [ "$DEMO_PUBLIC" = true ]; then
+    if ! bash "$SCRIPT_DIR/vm/render.sh" "$RENDER_DIR"; then
+      error "Could not render the deployment for $DSC_DEMO_BASE_DOMAIN. Nothing was started."
+      return 1
+    fi
+    set -- "$@" \
+      -Ddeploy.provider.values="$RENDER_DIR/provider.yaml" \
+      -Ddeploy.consumer.values="$RENDER_DIR/consumer.yaml" \
+      -Ddeploy.infra.manifests="$RENDER_DIR/infra" \
+      -Ddeploy.energyInsights.args="-f $RENDER_DIR/energy-insights.yaml" \
+      -Ddeploy.browserWallet.args="-f $RENDER_DIR/browser-wallet.yaml" \
+      -Ddeploy.portAddress=127.0.0.1:
+  fi
+
   RUN_MAY_CLAIM_CONTAINER=true
 
   stamp=$(date '+%Y%m%d-%H%M%S')
@@ -933,18 +982,16 @@ cmd_run() {
   }
 
   info "This deploys two participants plus a trust anchor and can take 5-10+ minutes."
-  info "Command: mvn clean integration-test -Ptest,local-test -Dhelm.version=$HELM_VERSION -Dcucumber.features=classpath:it/local_deployment.feature"
+  info "Command: mvn clean integration-test -Ptest,local-test $*"
   info "Live Maven output follows; the durable log will be $(display_path "$ACTIVE_FINAL_LOG")."
 
   {
     printf 'FIWARE Data Space Connector local demo\n'
     printf 'Started: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
     printf 'Java: %s (%s)\n' "$SELECTED_JAVA_VERSION" "${SELECTED_JAVA_HOME:-PATH}"
-    printf 'Command: mvn clean integration-test -Ptest,local-test -Dhelm.version=%s -Dcucumber.features=classpath:it/local_deployment.feature\n\n' "$HELM_VERSION"
+    printf 'Command: mvn clean integration-test -Ptest,local-test %s\n\n' "$*"
     cd "$REPO_ROOT" || exit 1
-    run_with_selected_java mvn clean integration-test -Ptest,local-test \
-      -Dhelm.version="$HELM_VERSION" \
-      -Dcucumber.features=classpath:it/local_deployment.feature
+    run_with_selected_java mvn clean integration-test -Ptest,local-test "$@"
   } 2>&1 | tee "$ACTIVE_TEMP_LOG"
   maven_status=${PIPESTATUS[0]}
 
@@ -1120,6 +1167,10 @@ finish_active_run() {
 }
 
 trap finish_active_run EXIT
+
+if ! demo_load_settings; then
+  exit 2
+fi
 
 command_name=${1:-run}
 if [ "$#" -gt 0 ]; then

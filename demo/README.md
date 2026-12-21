@@ -4,6 +4,8 @@ This runner deploys the repository's Minimum Viable Data Space and executes the 
 
 The implementation wraps the existing [`local_deployment.feature`](../it/src/test/resources/it/local_deployment.feature) and Maven profiles; it does not maintain a second deployment recipe. For the component-level explanation and manual API examples, see the [local deployment guide](../doc/deployment-integration/local-deployment/LOCAL.md).
 
+To let other people try the demo from their own computers, see [Run the demo on a virtual machine](./VM.md).
+
 ## Requirements
 
 - macOS or Linux
@@ -109,7 +111,17 @@ The service is [`browser-wallet/`](./browser-wallet), a dependency-free Node app
 
 A purchase belongs to the company, not to the person who made it: everybody at that company whose credential has the `READER` role can open what one of them bought, and colleagues see each other's orders in the Marketplace. Testers who should each start at "Access denied" need a company of their own.
 
-**Another person at Fancy Marketplace, in the running demo.** Open `https://keycloak-consumer.127.0.0.1.nip.io/admin/master/console/#/test-realm/users` in the proxied browser and sign in as `keycloak-admin`. This prints the password:
+**Another person, in the running demo.** The address decides the company: `@consumer.org` buys at Fancy Marketplace, `@provider.org` sells at M&P Operations.
+
+```bash
+./demo/demo-accounts.sh add alice@consumer.org --first Alice --last Example
+./demo/demo-accounts.sh list
+./demo/demo-accounts.sh remove alice@consumer.org
+```
+
+`add` gives the account the roles, groups and verifiable credentials of that company's `employee` and prints a generated password once; `--password` sets one instead. `remove` deletes only accounts that `add` created.
+
+The same by hand, for a buyer: open `https://keycloak-consumer.127.0.0.1.nip.io/admin/master/console/#/test-realm/users` in the proxied browser and sign in as `keycloak-admin`. This prints the password:
 
 ```bash
 kubectl --kubeconfig it/target/k3s.yaml -n consumer get secret issuance-secret -o jsonpath='{.data.keycloak-admin}' | base64 -d
@@ -120,7 +132,7 @@ kubectl --kubeconfig it/target/k3s.yaml -n consumer get secret issuance-secret -
 3. On the **Role mapping** tab, assign the client roles `customer`, `REPRESENTATIVE`, and `READER` of `did:web:mp-operations.org`.
 4. On the **Verifiable credentials** tab, choose **Create verifiable credential** and select `marketplace-user-sd`. Without it the password works, but the wallet reports that the account has no credential.
 
-**For every new cluster.** Accounts added that way disappear with the cluster. To keep one, copy the `employee` entry under `keycloak.realm.users` in [`k3s/consumer.yaml`](../k3s/consumer.yaml) and change its username, names, email, and password. New clusters give every user listed there the credentials automatically.
+**For every new cluster.** Accounts added either way disappear with the cluster. To keep one, copy the `employee` entry under `keycloak.realm.users` in [`k3s/consumer.yaml`](../k3s/consumer.yaml) and change its username, names, email, and password. New clusters give every user listed there the credentials automatically.
 
 **Another company.** It needs its own Keycloak realm, identity (DID), and entry in the trust registries. Once those exist, add it to `config.issuers` in the wallet's [`values.yaml`](./browser-wallet/values.yaml) with its `emailDomains`; a domain can belong to one company only.
 

@@ -10,6 +10,8 @@ maven-status
 # local demo state and logs
 /demo/.state/
 /demo/logs/
+# settings of a deployment under a public domain, with the demo accounts' password
+/demo/vm.env
 
 # local consent-demo artifacts (holder identity incl. private key, local CA)
 /cert/
