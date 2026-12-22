@@ -557,7 +557,8 @@ cmd_doctor() {
   if ! command -v mvn >/dev/null 2>&1; then
     doctor_error "Maven is not installed (need >= 3.6.3)."
   elif [ -n "$SELECTED_JAVA_VERSION" ]; then
-    maven_output=$(run_with_selected_java mvn -version 2>&1)
+    # batch mode: Debian's Maven prints the version in bold even into a pipe
+    maven_output=$(run_with_selected_java mvn -B -version 2>&1)
     maven_status=$?
     if [ "$maven_status" -ne 0 ]; then
       doctor_error "Maven could not start with the selected Java runtime."
@@ -618,8 +619,9 @@ cmd_doctor() {
   check_disk_space
 
   if [ "$(uname -s 2>/dev/null || true)" = "Linux" ]; then
-    if [ -d /sys/module/br_netfilter ]; then
-      ok "Linux br_netfilter module is loaded"
+    # a kernel with the module built in has the settings but no /sys/module entry
+    if [ -d /sys/module/br_netfilter ] || [ -d /proc/sys/net/bridge ]; then
+      ok "Linux br_netfilter is available"
     else
       warn "Linux br_netfilter was not detected; k3s networking may require 'sudo modprobe br_netfilter'."
     fi

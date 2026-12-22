@@ -62,7 +62,9 @@ cat >/etc/sysctl.d/90-dsc-demo.conf <<'EOF'
 fs.inotify.max_user_instances = 1024
 fs.inotify.max_user_watches = 1048576
 EOF
-sysctl --system >/dev/null
+# Only this file: `sysctl --system` applies the distribution's settings again too, and stops with an
+# error where one of them is read-only, as on machines that share their host's kernel.
+sysctl -p /etc/sysctl.d/90-dsc-demo.conf >/dev/null
 
 systemctl enable --now docker
 
@@ -73,4 +75,4 @@ if [ -n "$demo_user" ] && [ "$demo_user" != root ]; then
   echo "Added $demo_user to the docker group; log out and in again before running the demo."
 fi
 
-echo "Done. Docker $(docker version --format '{{.Server.Version}}'), $(java -version 2>&1 | head -n 1), $(mvn -version 2>/dev/null | head -n 1)."
+echo "Done. Docker $(docker version --format '{{.Server.Version}}'), $(java -version 2>&1 | head -n 1), $(mvn -B -version 2>/dev/null | head -n 1)."

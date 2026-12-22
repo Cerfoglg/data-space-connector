@@ -615,6 +615,10 @@ select_java() {
     try_java_17 /usr/lib/jvm/java-17-openjdk-amd64
     try_java_17 /usr/lib/jvm/java-17-openjdk
     try_java_17 /usr/lib/jvm/java-17
+    # Debian and Ubuntu name the directory after the architecture, e.g. java-17-openjdk-arm64
+    for candidate in /usr/lib/jvm/java-17-* /usr/lib/jvm/jdk-17*; do
+      try_java_17 "$candidate"
+    done
   fi
   [ -n "$SELECTED_JAVA_HOME" ]
 }

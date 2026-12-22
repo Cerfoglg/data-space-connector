@@ -2,7 +2,7 @@
 
 The [laptop demo](./README.md) is reached only from the laptop that runs it. This guide puts the same demo on a virtual machine, so that other people can try it from their own computers with nothing but a browser: no proxy, no certificate warning, no wallet app. They sign in with **Continue in this browser** and an account you give them.
 
-It is a trial environment for demo identities. It has not been run on a hosted virtual machine yet: everything below was rehearsed on a laptop, with a stand-in domain and the edge proxy's own certificates. [What was and was not tested](#what-was-tested) lists the difference.
+It is a trial environment for demo identities. It has not been run on a hosted virtual machine yet: everything below was rehearsed on a laptop and in a Linux machine on that laptop, with stand-in domains and the edge proxy's own certificates. [What was and was not tested](#what-was-tested) lists the difference.
 
 ## How it works
 
@@ -46,6 +46,7 @@ On AWS, for example: an `m7i.2xlarge` (or `m7g.2xlarge` for arm64) with a 50 GiB
 1. **Install the prerequisites.** The `vm-demo` branch is not part of the upstream repository, so push it to a repository the machine can read first. Then, on the machine, as a user who may use `sudo`:
 
    ```bash
+   sudo apt-get update && sudo apt-get install -y git   # not every image has it
    git clone --branch vm-demo <your repository's URL> data-space-connector
    cd data-space-connector
    sudo ./demo/vm/bootstrap.sh
@@ -166,6 +167,22 @@ The same works on a laptop, to rehearse a change without a virtual machine. `dsc
 
 The edge proxy uses the host's network, which Docker Desktop only offers when "host networking" is enabled in its settings. Remove `demo/vm.env` afterwards, or the laptop demo keeps deploying for that domain.
 
+### In an OrbStack machine
+
+On a Mac with [OrbStack](https://orbstack.dev), a Linux machine of its own is the closest rehearsal of a hosted one: every step of [Set it up](#set-it-up) runs as written, and nothing touches the checkout on the Mac. Stop a laptop demo first, because OrbStack forwards the machine's ports to the same ports of the Mac.
+
+```bash
+orb create --user demo ubuntu:24.04 dsc-demo-vm
+orb info dsc-demo-vm | grep IPv4      # e.g. 192.168.139.177
+orb -m dsc-demo-vm                    # a shell in the machine; run `cd` first, it opens in the Mac's folder
+```
+
+In step 2, name the domain after that address: `./demo/vm-demo.sh init 192-168-139-177.sslip.io --tls internal`. The Mac's browsers then reach the demo with no proxy, after a certificate warning for each host.
+
+- **Not with `--isolated`.** An isolated machine has no `/dev/kmsg` and refuses the priorities Kubernetes gives its pods; the cluster stops seconds after it starts, and Maven reports `Status 409: container ... is not running`.
+- **The network can see it.** With OrbStack's *Expose ports to LAN* for machines enabled, ports 80, 443 and 6443 of the machine are also open on the Mac's own address. `orb config set machines.expose_ports_to_lan false` closes them, for all machines.
+- `orb delete dsc-demo-vm` removes the machine and everything in it.
+
 ## Limits
 
 - **Demo identities only.** The browser wallet holds every signed-in person's key and credential on the server, and the stock accounts share one password. Every seller account is an administrator of the Marketplace, as the stock seller is.
@@ -186,6 +203,13 @@ The edge proxy uses the host's network, which Docker Desktop only offers when "h
 
 ## What was tested
 
+In an [OrbStack machine](#in-an-orbstack-machine) (Ubuntu 24.04, arm64, 19.6 GiB of memory), set up from a clone by the steps of this guide, with an `sslip.io` domain and the edge proxy's own certificates:
+
+- `bootstrap.sh`, `init`, `doctor` and `up`, which ends with every line of `check` passing.
+- From the Mac's browser, with no proxy and over public DNS: the buyer is denied, orders Energy Insights, the seller completes the order, and the dashboard shows the report. An account of `demo-accounts.sh add` signs in too.
+- From the Mac, ports 8080, 8443 and 8888 of the machine are closed, and the Kubernetes API on 6443 is open but answers 401 without credentials.
+- A restart of the machine: the edge proxy comes back and answers 502 until `down` and `up` have rebuilt the cluster.
+
 Rehearsed on a laptop (macOS, arm64, Docker in a Linux virtual machine), with `dsc-demo.localhost` and the edge proxy's own certificates:
 
 - `vm-demo.sh up` from nothing: the deployment for a domain, the focused Cucumber feature, the Marketplace seed, the edge proxy, and `vm-demo.sh check` with every line passing.
@@ -195,4 +219,4 @@ Rehearsed on a laptop (macOS, arm64, Docker in a Linux virtual machine), with `d
 - `demo/vm/bootstrap.sh` in Ubuntu 22.04, Ubuntu 24.04 and Debian 12 containers (arm64), where it installs every tool. A container has no service manager, so starting Docker and the kernel settings were not exercised there.
 - The laptop demo without a domain, to confirm it is unchanged: deployment, both Cucumber features, the Marketplace checks.
 
-Not run yet: the whole setup on a hosted virtual machine, an x86-64 machine, certificates from a public certificate authority, and a restart of the machine.
+Not run yet: the whole setup on a hosted virtual machine, an x86-64 machine, and certificates from a public certificate authority.

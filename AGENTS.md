@@ -652,6 +652,9 @@ a browser opens.
 - Rehearse on a laptop with `DSC_DEMO_SETTINGS_FILE=<file>` pointing at settings for `dsc-demo.localhost` and
   `DSC_DEMO_TLS=internal`; browsers resolve that domain to the machine itself. The edge then serves certificates of its
   own CA, so drive a browser that ignores certificate errors and uses no proxy.
+- The closest rehearsal of a hosted machine is an OrbStack machine, see "In an OrbStack machine" in `demo/VM.md`. It
+  must not be an `--isolated` one: without `/dev/kmsg` the kubelet exits. Debian and Ubuntu differ from macOS in ways the
+  scripts have tripped over: Maven colours its output in a pipe, and the JDK's directory ends in the architecture.
 - A wallet app on a phone is not supported there: the DIDs and status lists are not published.
 
 ### Adding another arbitrary protected service
