@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 const SESSION_COOKIE = "energy_insights_session";
 const DEFAULT_SESSION_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+// /data/<n> is the sample data of visitor company n, /data/<n>/sell tells that company how to offer it
+const COMPANY_NUMBER = /^[1-9][0-9]{0,3}$/;
+const DATA_PATH = /^\/data\/([1-9][0-9]{0,3})(\/sell)?$/;
 
 function positiveInteger(value, fallback) {
   const parsed = Number.parseInt(value, 10);
@@ -28,6 +31,9 @@ export function createConfig(env = process.env) {
       env.PROTECTED_API_URL ??
       "http://provider-apisix-gateway:80/ngsi-ld/v1/entities/urn:ngsi-ld:EnergyReport:fms-1",
     protectedApiHost: env.PROTECTED_API_HOST ?? "mp-data-service.127.0.0.1.nip.io",
+    visitorDataUrl:
+      env.VISITOR_DATA_URL ??
+      "http://provider-apisix-gateway:80/ngsi-ld/v1/entities/urn:ngsi-ld:Visitor{n}Report:sample",
     marketplaceUrl: env.MARKETPLACE_URL ?? "https://marketplace.127.0.0.1.nip.io/",
     sessionTtlMs: positiveInteger(env.SESSION_TTL_MS, DEFAULT_SESSION_TTL_MS),
     fetchTimeoutMs: positiveInteger(env.FETCH_TIMEOUT_MS, DEFAULT_FETCH_TIMEOUT_MS),
@@ -152,6 +158,72 @@ export function extractEnergyReport(entity) {
   };
 }
 
+export function extractVisitorReport(entity) {
+  return {
+    title: propertyValue(entity, "name", "Sample report"),
+    topic: propertyValue(entity, "topic", "Reported value"),
+    period: propertyValue(entity, "period"),
+    value: propertyValue(entity, "value"),
+    unit: propertyValue(entity, "unit", ""),
+  };
+}
+
+/**
+ * What visitor company n pastes into its product, so that a completed order opens its data. The
+ * names are the ones demo/demo-companies.sh gives the company's data and identity.
+ */
+export function visitorAccessRules(company) {
+  const constraint = (operand, value) => ({
+    "@type": "odrl:Constraint",
+    "odrl:leftOperand": operand,
+    "odrl:operator": "odrl:hasPart",
+    "odrl:rightOperand": { "@value": value, "@type": "xsd:string" },
+  });
+  const uid = `https://demo-companies.test/policy/visitor-${company}-report`;
+  return {
+    credentials: {
+      credentialsType: "LegalPersonCredential",
+      claims: [
+        {
+          name: "roles",
+          path: '$.roles[?(@.target=="did:web:mp-operations.org")].names[*]',
+          allowedValues: ["READER"],
+        },
+      ],
+    },
+    policy: {
+      "@context": { odrl: "http://www.w3.org/ns/odrl/2/" },
+      "@id": uid,
+      "odrl:uid": uid,
+      "@type": "odrl:Policy",
+      "odrl:permission": {
+        "odrl:assigner": `did:web:demo-companies.test:visitor-${company}`,
+        "odrl:target": {
+          "@type": "odrl:AssetCollection",
+          "odrl:source": "urn:asset",
+          "odrl:refinement": [
+            {
+              "@type": "odrl:Constraint",
+              "odrl:leftOperand": "ngsi-ld:entityType",
+              "odrl:operator": "odrl:eq",
+              "odrl:rightOperand": `Visitor${company}Report`,
+            },
+          ],
+        },
+        "odrl:assignee": {
+          "@type": "odrl:PartyCollection",
+          "odrl:source": "urn:user",
+          "odrl:refinement": {
+            "@type": "odrl:LogicalConstraint",
+            "odrl:and": [constraint("vc:role", "READER"), constraint("vc:type", "LegalPersonCredential")],
+          },
+        },
+        "odrl:action": "odrl:read",
+      },
+    },
+  };
+}
+
 const styles = `
   :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   * { box-sizing: border-box; }
@@ -188,6 +260,13 @@ const styles = `
   .metric-value { margin-top: 20px; font-size: clamp(26px, 4vw, 42px); font-weight: 800; letter-spacing: -.035em; }
   .metric-value small { color: #8fa7af; font-size: .48em; font-weight: 650; }
   .callout { margin-top: 28px; padding: 18px 20px; border-left: 3px solid #57ddb4; border-radius: 4px 12px 12px 4px; color: #a9bec5; background: #0d252d; line-height: 1.55; }
+  ol { padding-left: 22px; color: #b8c9d0; font-size: 17px; line-height: 1.6; }
+  ol li { margin: 10px 0; }
+  ol strong, .callout strong { color: #f4f7fb; }
+  label { display: block; margin: 18px 0 8px; font-weight: 700; }
+  input, textarea { width: 100%; padding: 12px 14px; border: 1px solid #29454f; border-radius: 12px; color: #f4f7fb; background: #0d252d; font: inherit; }
+  input { max-width: 180px; }
+  textarea { height: 190px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
   footer { margin-top: 48px; color: #68818a; font-size: 13px; }
   form { margin: 0; }
   @media (max-width: 700px) { nav { margin-bottom: 36px; } .steps, .metrics { grid-template-columns: 1fr; } .metric.wide { grid-column: auto; } }
@@ -213,7 +292,7 @@ function layout(title, content, { authenticated = false } = {}) {
       ${accountAction}
     </nav>
     ${content}
-    <footer>FIWARE Data Space Connector · Local demonstration service</footer>
+    <footer>FIWARE Data Space Connector · Local demonstration service · <a href="/data">Data of the visitor companies</a></footer>
   </main>
 </body>
 </html>`;
@@ -280,27 +359,121 @@ function dashboardPage(entity) {
   );
 }
 
-function expiredPage() {
+function dataHomePage(rejected) {
+  return layout(
+    "Visitor companies",
+    `<section class="panel">
+      <div class="eyebrow">Data of the visitor companies</div>
+      <h2>Whose data do you want to open?</h2>
+      <p>Every visitor company in this demo has a sample report of its own. The company can read it, and so can every company that bought access in the Marketplace.</p>
+      <form method="get" action="/data">
+        <label for="company">Number of the visitor company</label>
+        <input id="company" name="company" inputmode="numeric" maxlength="4" required value="${htmlEscape(rejected)}">
+        ${rejected === undefined ? "" : `<p role="alert">That is not the number of a company. The 3 of visitor-3 is one.</p>`}
+        <div class="actions"><button class="button" type="submit">Open</button></div>
+      </form>
+    </section>`,
+  );
+}
+
+function dataSignInPage(company) {
+  return layout(
+    "Sign in",
+    `<section class="panel">
+      <div class="eyebrow">Visitor company ${company}</div>
+      <h2>Sign in to open this data.</h2>
+      <p>Use the account of your own company. Whether it may read the data of visitor company ${company} is decided after that.</p>
+      <div class="actions"><a class="button" href="/login?next=/data/${company}">Sign in</a></div>
+    </section>`,
+  );
+}
+
+function dataDeniedPage(company, marketplaceUrl) {
+  return layout(
+    "Access not purchased",
+    `<section class="panel">
+      <span class="status denied">Identity verified · Access denied</span>
+      <h2>Your company may not read the data of visitor company ${company}.</h2>
+      <p>Your sign-in worked. The policy engine found no rule that lets your company read this data.</p>
+      <div class="callout">Buy the offer of visitor company ${company} in the Marketplace. Once that company has completed the order, the rule is installed and this page shows the data.</div>
+      <div class="actions">
+        <a class="button" href="${htmlEscape(marketplaceUrl)}" target="_blank" rel="noopener">Open Marketplace</a>
+        <a class="button secondary" href="/data/${company}">Retry access check</a>
+      </div>
+    </section>`,
+    { authenticated: true },
+  );
+}
+
+function dataPage(company, entity) {
+  const report = extractVisitorReport(entity);
+  return layout(
+    "Sample report",
+    `<section>
+      <span class="status">Access verified</span>
+      <h2>${htmlEscape(report.title)}</h2>
+      <p class="lead">A rule lets your company read this data: because it is your own, or because an order for it was completed.</p>
+      <div class="metrics">
+        <div class="metric wide"><div class="metric-label">${htmlEscape(report.topic)}</div><div class="metric-value">${htmlEscape(report.value)} <small>${htmlEscape(report.unit)}</small></div></div>
+        <div class="metric"><div class="metric-label">Reporting period</div><div class="metric-value">${htmlEscape(report.period)}</div></div>
+      </div>
+      <div class="callout">Is this your company? <a href="/data/${company}/sell">Offer this data in the Marketplace</a>, so that other companies can buy access to it.</div>
+    </section>`,
+    { authenticated: true },
+  );
+}
+
+function sellPage(company, { publicBaseUrl, marketplaceUrl }) {
+  const { credentials, policy } = visitorAccessRules(company);
+  const block = (id, label, value) =>
+    `<label for="${id}">${label}</label><textarea id="${id}" readonly spellcheck="false">${htmlEscape(JSON.stringify(value, null, 2))}</textarea>`;
+  const offerings = htmlEscape(new URL("/my-offerings", marketplaceUrl));
+  return layout(
+    "Offer your data",
+    `<section class="panel">
+      <div class="eyebrow">Visitor company ${company}</div>
+      <h2>Offer your data in the Marketplace.</h2>
+      <p>Sign in to the Marketplace as visitor company ${company} and open <a href="${offerings}" target="_blank" rel="noopener">My offerings</a>.</p>
+      <ol>
+        <li><strong>Catalogues → Add new catalogue.</strong> Give it a name and create it. Then choose <strong>Publish</strong> in its menu.</li>
+        <li><strong>Products → Add new product specification.</strong> It needs a name, any picture, and both descriptions. Put ${htmlEscape(`${publicBaseUrl}/data/${company}`)} in one of them, so that buyers find the data.</li>
+        <li>In the step <strong>Dataspace configuration</strong>, choose <strong>Add dataspace configuration</strong> twice, once for each text below. Pick the type, paste the text, then <strong>Add JSON</strong> and <strong>Save configuration option</strong>.
+          ${block("credentials", "Type “Credentials configuration”: who may be let in", credentials)}
+          ${block("policy", "Type “Authorization policy”: what they may read", policy)}
+        </li>
+        <li>Continue to the last step, choose <strong>Save and create product</strong>, then <strong>Validate product specification</strong>.</li>
+        <li><strong>Product offers → New product offer.</strong> Pick your product and your catalogue, your catalogue again as the category, and the plan <strong>Free</strong>. The procurement mode decides who lets buyers in: with <strong>Manual</strong> you complete every order yourself, with <strong>Automatic</strong> access opens as soon as somebody orders. Choose <strong>Create offer</strong> and <strong>Confirm &amp; publish</strong>. If the offer is listed as a draft, choose <strong>Publish</strong> in its menu.</li>
+        <li>With Manual, when somebody orders: open <strong>Product orders → As Provider</strong>, then the order with the eye icon, and use its green button until the order is <strong>completed</strong>.</li>
+      </ol>
+      <div class="actions"><a class="button secondary" href="/data/${company}">Open the data</a></div>
+    </section>`,
+  );
+}
+
+function expiredPage(loginPath = "/login") {
   return layout(
     "Session expired",
     `<section class="panel">
       <span class="status denied">Wallet session required</span>
       <h2>Your sign-in session has expired.</h2>
       <p>Present your Wallet credential again to create a fresh, short-lived portal session. Your Marketplace purchase is not affected.</p>
-      <div class="actions"><a class="button" href="/login">Sign in again</a></div>
+      <div class="actions"><a class="button" href="${loginPath}">Sign in again</a></div>
     </section>`,
   );
 }
 
-function unavailablePage(message = "The protected energy service is temporarily unavailable.") {
+function unavailablePage(
+  message = "The protected energy service is temporarily unavailable.",
+  { title = "Energy data could not be loaded.", retryPath = "/dashboard" } = {},
+) {
   return layout(
     "Service unavailable",
     `<section class="panel">
       <span class="status error">Temporary service error</span>
-      <h2>Energy data could not be loaded.</h2>
+      <h2>${title}</h2>
       <p>${htmlEscape(message)}</p>
       <div class="actions">
-        <a class="button" href="/dashboard">Try again</a>
+        <a class="button" href="${retryPath}">Try again</a>
         <a class="button secondary" href="/">Return home</a>
       </div>
     </section>`,
@@ -387,8 +560,8 @@ async function exchangeAuthorizationCode(config, code, fetchImpl) {
   };
 }
 
-export async function loadProtectedReport(config, accessToken) {
-  const target = new URL(config.protectedApiUrl);
+export async function loadProtectedReport(config, accessToken, address = config.protectedApiUrl) {
+  const target = new URL(address);
   const requestClient = target.protocol === "http:" ? http : target.protocol === "https:" ? https : undefined;
   if (!requestClient) throw new Error(`unsupported protected API protocol: ${target.protocol}`);
 
@@ -440,6 +613,45 @@ export function createPortalServer({
 
   const sessions = new SessionStore({ now, ttlMs: config.sessionTtlMs });
 
+  // The sample data of a visitor company, read with the token of whoever is signed in. Every answer
+  // but the data itself is the gateway's decision; this page only words it.
+  async function showVisitorData(response, { company, session, sessionId }) {
+    const pageOptions = { title: "This data could not be loaded.", retryPath: `/data/${company}` };
+    if (!session?.accessToken) {
+      sendHtml(response, 401, dataSignInPage(company));
+      return;
+    }
+    let status = 503;
+    let entity;
+    try {
+      const address = config.visitorDataUrl.replaceAll("{n}", company);
+      const apiResponse = await protectedRequestImpl(config, session.accessToken, address);
+      status = apiResponse.status;
+      if (status === 200) entity = await apiResponse.json();
+    } catch {
+      logger("visitor_data_unavailable", { company, reason: status === 200 ? "invalid_response" : "network" });
+      sendHtml(response, status === 200 ? 502 : 503, unavailablePage("The data service did not answer as expected.", pageOptions));
+      return;
+    }
+    if (status === 200) {
+      logger("visitor_data_granted", { company });
+      sendHtml(response, 200, dataPage(company, entity));
+    } else if (status === 403) {
+      logger("visitor_data_denied", { company });
+      sendHtml(response, 403, dataDeniedPage(company, config.marketplaceUrl));
+    } else if (status === 401) {
+      sessions.delete(sessionId);
+      logger("visitor_data_rejected", { company, reason: "token_expired" });
+      sendHtml(response, 401, expiredPage(`/login?next=/data/${company}`), { "Set-Cookie": expiredSessionCookie() });
+    } else if (status === 404) {
+      logger("visitor_data_unavailable", { company, reason: "missing" });
+      sendHtml(response, 404, unavailablePage(`There is no data of visitor company ${company}.`, pageOptions));
+    } else {
+      logger("visitor_data_unavailable", { company, reason: "upstream_status", status });
+      sendHtml(response, status >= 500 ? 503 : 502, unavailablePage("The data service could not complete the request.", pageOptions));
+    }
+  }
+
   const server = http.createServer(async (request, response) => {
     let url;
     try {
@@ -471,7 +683,10 @@ export function createPortalServer({
         const newSessionId = opaqueValue(randomBytesImpl);
         const state = opaqueValue(randomBytesImpl);
         const nonce = opaqueValue(randomBytesImpl);
-        sessions.create(newSessionId, { state, accessToken: undefined });
+        // only this portal's own data pages: the address must not decide where a sign-in ends
+        const next = url.searchParams.get("next") ?? "";
+        const returnTo = DATA_PATH.test(next) ? next : "/dashboard";
+        sessions.create(newSessionId, { state, returnTo, accessToken: undefined });
         logger("wallet_login_started");
         response.writeHead(302, {
           ...securityHeaders("text/plain; charset=utf-8"),
@@ -498,7 +713,7 @@ export function createPortalServer({
           session.accessToken = token.accessToken;
           session.expiresAt = Math.min(session.expiresAt, now() + token.expiresIn * 1000);
           logger("wallet_login_completed");
-          redirect(response, "/dashboard");
+          redirect(response, session.returnTo);
         } catch {
           sessions.delete(sessionId);
           logger("wallet_login_failed", { reason: "token_exchange" });
@@ -558,6 +773,26 @@ export function createPortalServer({
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/data") {
+        const company = url.searchParams.get("company")?.trim();
+        if (COMPANY_NUMBER.test(company ?? "")) {
+          redirect(response, `/data/${company}`);
+          return;
+        }
+        sendHtml(response, company === undefined ? 200 : 400, dataHomePage(company));
+        return;
+      }
+
+      const [, company, sell] = DATA_PATH.exec(url.pathname) ?? [];
+      if (request.method === "GET" && company) {
+        if (sell) {
+          sendHtml(response, 200, sellPage(company, config));
+        } else {
+          await showVisitorData(response, { company, session, sessionId });
+        }
+        return;
+      }
+
       if (request.method === "POST" && url.pathname === "/logout") {
         sessions.delete(sessionId);
         logger("portal_logout");
@@ -565,7 +800,7 @@ export function createPortalServer({
         return;
       }
 
-      if (["/", "/login", "/auth/callback", "/dashboard", "/logout", "/health"].includes(url.pathname)) {
+      if (company || ["/", "/login", "/auth/callback", "/dashboard", "/data", "/logout", "/health"].includes(url.pathname)) {
         sendHtml(response, 405, methodNotAllowedPage(), { Allow: url.pathname === "/logout" ? "POST" : "GET" });
         return;
       }

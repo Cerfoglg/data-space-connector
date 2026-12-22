@@ -52,6 +52,15 @@ config:
       realmUrl: https://keycloak-provider.127.0.0.1.nip.io/realms/test-realm
       clientId: browser-wallet
       credential: user-sd
+  # Organisations that come and go while the wallet runs: the visitor companies of
+  # demo/demo-companies.sh, each a realm of the buyer's Keycloak. {n} is the company's number.
+  numberedIssuers:
+    - id: visitor-{n}
+      title: Visitor company {n}
+      emailDomain: visitor-{n}.test
+      realmUrl: https://keycloak-consumer.127.0.0.1.nip.io/realms/visitor-{n}
+      clientId: browser-wallet
+      credential: marketplace-user-sd
   # The only apps a login is started for. An app names the page that receives the login either itself
   # (callbackUrl) or through a signed request object at requestUri; callbackUrl is checked either way.
   relyingParties:

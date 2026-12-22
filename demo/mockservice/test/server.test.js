@@ -13,6 +13,7 @@ import {
   extractEnergyReport,
   isMainModule,
   loadProtectedReport,
+  visitorAccessRules,
 } from "../server.js";
 
 const config = createConfig({
@@ -35,7 +36,7 @@ async function startPortal(fetchImpl) {
   const app = createPortalServer({
     config,
     fetchImpl,
-    protectedRequestImpl: (portalConfig, accessToken) => fetchImpl(portalConfig.protectedApiUrl, {
+    protectedRequestImpl: (portalConfig, accessToken, address = portalConfig.protectedApiUrl) => fetchImpl(address, {
       method: "GET",
       headers: {
         Accept: "application/ld+json, application/json",
@@ -61,8 +62,8 @@ function cookieFrom(response) {
   return response.headers.get("set-cookie").split(";", 1)[0];
 }
 
-async function beginLogin(portal) {
-  const response = await fetch(`${portal.baseUrl}/login`, { redirect: "manual" });
+async function beginLogin(portal, path = "/login") {
+  const response = await fetch(portal.baseUrl + path, { redirect: "manual" });
   assert.equal(response.status, 302);
   return {
     cookie: cookieFrom(response),
@@ -307,6 +308,110 @@ test("network failures return a retryable unavailable page", async (t) => {
 
   assert.equal(response.status, 503);
   assert.match(await response.text(), /Energy data could not be loaded/);
+});
+
+/** Signs in from a data page; the data service then gives the answer passed in. */
+async function openVisitorData(t, answer, path = "/data/3") {
+  const calls = [];
+  const portal = await startPortal(async (url, options) => {
+    calls.push({ url, options });
+    return calls.length === 1 ? Response.json({ access_token: "private-token", expires_in: 900 }) : answer();
+  });
+  t.after(portal.close);
+  const { cookie, loginUrl } = await beginLogin(portal, `/login?next=${encodeURIComponent(path)}`);
+  const callback = await fetch(
+    `${portal.baseUrl}/auth/callback?state=${loginUrl.searchParams.get("state")}&code=one-use-code`,
+    { headers: { Cookie: cookie }, redirect: "manual" },
+  );
+  const returnedTo = callback.headers.get("location");
+  const response = await fetch(portal.baseUrl + path, { headers: { Cookie: cookie } });
+  return { portal, calls, returnedTo, response, body: await response.text() };
+}
+
+test("a visitor company's data page asks for a sign-in and comes back to itself", async (t) => {
+  const portal = await startPortal(async () => assert.fail("fetch should not be called"));
+  t.after(portal.close);
+  const response = await fetch(`${portal.baseUrl}/data/3`);
+  assert.equal(response.status, 401);
+  assert.match(await response.text(), /href="\/login\?next=\/data\/3"/);
+
+  const { returnedTo } = await openVisitorData(t, () => new Response("forbidden", { status: 403 }));
+  assert.equal(returnedTo, "/data/3");
+});
+
+test("a sign-in never ends outside the portal's own data pages", async (t) => {
+  for (const next of ["https://evil.example/", "//evil.example/data/3", "/data/3/../../logout", "/data/0", "/logout", "/data/3\n"]) {
+    const portal = await startPortal(async () => Response.json({ access_token: "private-token", expires_in: 900 }));
+    t.after(portal.close);
+    const { cookie, loginUrl } = await beginLogin(portal, `/login?next=${encodeURIComponent(next)}`);
+    const callback = await fetch(
+      `${portal.baseUrl}/auth/callback?state=${loginUrl.searchParams.get("state")}&code=one-use-code`,
+      { headers: { Cookie: cookie }, redirect: "manual" },
+    );
+    assert.equal(callback.headers.get("location"), "/dashboard", next);
+  }
+});
+
+test("a visitor company's data is shown when the gateway allows it", async (t) => {
+  const { calls, response, body, portal } = await openVisitorData(t, () => Response.json({
+    name: { type: "Property", value: "Sample report <3>" },
+    topic: { type: "Property", value: "Water consumption" },
+    period: { type: "Property", value: "2026-11" },
+    value: { type: "Property", value: "121" },
+    unit: { type: "Property", value: "m³" },
+  }));
+  assert.equal(response.status, 200);
+  assert.match(body, /Sample report &lt;3&gt;/);
+  assert.match(body, /121 <small>m³<\/small>/);
+  assert.match(body, /href="\/data\/3\/sell"/);
+  assert.equal(calls[1].url, "http://provider-apisix-gateway:80/ngsi-ld/v1/entities/urn:ngsi-ld:Visitor3Report:sample");
+  assert.equal(calls[1].options.headers.Authorization, "Bearer private-token");
+  assert.doesNotMatch(body + JSON.stringify(portal.logs), /private-token/);
+});
+
+test("the gateway's refusals of a visitor company's data are worded, not hidden", async (t) => {
+  for (const [upstream, status, text] of [
+    [403, 403, /no rule that lets your company read this data/],
+    [404, 404, /There is no data of visitor company 3/],
+    [500, 503, /could not complete the request/],
+    [302, 502, /could not complete the request/],
+  ]) {
+    const { response, body } = await openVisitorData(t, () => new Response(null, { status: upstream }));
+    assert.equal(response.status, status);
+    assert.match(body, text);
+  }
+  const expired = await openVisitorData(t, () => new Response(null, { status: 401 }));
+  assert.equal(expired.response.status, 401);
+  assert.match(expired.response.headers.get("set-cookie"), /Max-Age=0/);
+  assert.match(expired.body, /href="\/login\?next=\/data\/3"/);
+  const broken = await openVisitorData(t, () => { throw new Error("network"); });
+  assert.equal(broken.response.status, 503);
+});
+
+test("the number of a visitor company leads to its data", async (t) => {
+  const portal = await startPortal(async () => assert.fail("fetch should not be called"));
+  t.after(portal.close);
+  const open = (path, options) => fetch(portal.baseUrl + path, { redirect: "manual", ...options });
+  assert.equal((await open("/data")).status, 200);
+  assert.equal((await open("/data?company=12")).headers.get("location"), "/data/12");
+  const rejected = await open(`/data?company=${encodeURIComponent('"><b>')}`);
+  assert.equal(rejected.status, 400);
+  assert.match(await rejected.text(), /value="&quot;&gt;&lt;b&gt;"/);
+  for (const path of ["/data/0", "/data/01", "/data/12345", "/data/x", "/data/3/", "/data/3/buy"]) assert.equal((await open(path)).status, 404, path);
+  assert.equal((await open("/data/3", { method: "POST" })).status, 405);
+});
+
+test("the selling guide holds the two texts the product form asks for", async (t) => {
+  const portal = await startPortal(async () => assert.fail("fetch should not be called"));
+  t.after(portal.close);
+  const body = await (await fetch(`${portal.baseUrl}/data/3/sell`)).text();
+  assert.match(body, /href="https:\/\/marketplace\.127\.0\.0\.1\.nip\.io\/my-offerings"/);
+  const texts = [...body.matchAll(/<textarea [^>]*>([^<]*)<\/textarea>/g)].map(([, text]) =>
+    JSON.parse(text.replaceAll("&quot;", '"').replaceAll("&#039;", "'").replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&")));
+  const { credentials, policy } = visitorAccessRules("3");
+  assert.deepEqual(texts, [credentials, policy]);
+  assert.equal(policy["odrl:permission"]["odrl:target"]["odrl:refinement"][0]["odrl:rightOperand"], "Visitor3Report");
+  assert.equal(policy["odrl:permission"]["odrl:action"], "odrl:read");
 });
 
 test("EnergyReport projection supports NGSI-LD properties", () => {

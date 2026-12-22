@@ -303,6 +303,22 @@
                             <additionalArguments>--name-template=browser-wallet --namespace=provider --skip-tests ${deploy.browserWallet.args}</additionalArguments>
                         </configuration>
                     </execution>
+                    <!-- the identities of the demo's visitor companies (demo/demo-companies.sh), next to
+                         the Keycloak whose realms they are; deployed like the portal above -->
+                    <execution>
+                        <id>template-company-dids</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>template</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${deploy.template.skip}</skip>
+                            <chartDirectory>${main.basedir}/demo/company-dids</chartDirectory>
+                            <templateGenerateName>true</templateGenerateName>
+                            <templateOutputDir>${project.build.directory}/rendered/participants/company-dids</templateOutputDir>
+                            <additionalArguments>--name-template=company-dids --namespace=consumer --skip-tests</additionalArguments>
+                        </configuration>
+                    </execution>
                     <!-- the consent authority, a second connector release in the trust-anchor
                          namespace; switched on by the `consent` and `eventing` profiles -->
                     <execution>

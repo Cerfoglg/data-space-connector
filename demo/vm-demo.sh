@@ -34,8 +34,9 @@ Commands:
                       for the demo accounts
   doctor              Check the settings, the DNS names, the edge's ports, and
                       the prerequisites of the cluster
-  up                  Deploy the cluster, seed the Marketplace, start the edge
-                      proxy, and check the result
+  up                  Deploy the cluster, seed the Marketplace, provide the
+                      visitor companies, start the edge proxy, and check the
+                      result
   edge up|down|status|logs
                       Manage the edge proxy alone; its certificates are kept
   check               Verify what the edge publishes and what it refuses
@@ -46,9 +47,9 @@ Commands:
   help                Show this help
 
 Everything else is done with the laptop's own commands, which read the same
-demo/vm.env: demo/demo-accounts.sh (add, list, remove), demo/local-demo.sh
-(logs, status) and demo/marketplace-demo.sh (check, portal-prepare --reset,
-portal-after).
+demo/vm.env: demo/demo-companies.sh and demo/demo-accounts.sh (add, list,
+remove), demo/local-demo.sh (logs, status) and demo/marketplace-demo.sh
+(check, portal-prepare --reset, portal-after).
 EOF
 }
 
@@ -153,6 +154,8 @@ cmd_init() {
       printf 'DSC_DEMO_USER_PASSWORD=%s\n' "$(openssl rand -hex 12)"
       printf 'DSC_DEMO_TLS=%s\n' "$tls"
       printf 'DSC_DEMO_ACME_EMAIL=%s\n' "$email"
+      printf '# Visitor companies that "up" provides, one per person who tries the demo.\n'
+      printf 'DSC_DEMO_COMPANIES=5\n'
     } >"$DEMO_SETTINGS_FILE"
   ) || {
     error "Could not write $DEMO_SETTINGS_FILE."
@@ -277,9 +280,18 @@ write_caddyfile() {
     # carry the secrets of service accounts, and only the cluster's own services call them. No
     # admin console, admin API, account pages or master realm either.
     printf '%s, %s {\n' "$DEMO_KEYCLOAK_CONSUMER_HOST" "$DEMO_KEYCLOAK_PROVIDER_HOST"
-    printf '\t@signin path /realms/%s/protocol/openid-connect/auth /realms/%s/protocol/openid-connect/logout /realms/%s/protocol/openid-connect/logout/* /realms/%s/login-actions/* /resources/*\n' \
-      "$REALM" "$REALM" "$REALM" "$REALM"
+    # Caddy decodes and tidies a path before it compares it, and forwards it as it was typed. Keycloak
+    # reads "/realms/master/account/..%2f..%2f<allowed path>" as an account page, so a path that
+    # would read differently after tidying is refused; none of the pages has one.
+    plain='not vars_regexp {http.request.orig_uri} ^[^?]*(%|;|//|/\.)'
+    printf '\t@signin {\n\t\tpath /realms/%s/protocol/openid-connect/auth /realms/%s/protocol/openid-connect/logout /realms/%s/protocol/openid-connect/logout/* /realms/%s/login-actions/* /resources/*\n\t\t%s\n\t}\n' \
+      "$REALM" "$REALM" "$REALM" "$REALM" "$plain"
     printf '\thandle @signin {\n\t\timport cluster\n\t}\n'
+    # The same pages of the visitor companies (demo/demo-companies.sh), which come and go while the
+    # edge runs. The number and the page names leave no room for another path.
+    printf '\t@visitor {\n\t\tpath_regexp %s\n\t\t%s\n\t}\n' \
+      '^/realms/visitor-[1-9][0-9]{0,3}/(protocol/openid-connect/(auth|logout|logout/[a-z-]+)|login-actions/[a-z-]+)$' "$plain"
+    printf '\thandle @visitor {\n\t\timport cluster\n\t}\n'
     printf '\thandle {\n\t\trespond "This page of the sign-in service is not published. Accounts for this demo are handed out by its operators." 404\n\t}\n}\n'
   } >"$EDGE_DIR/Caddyfile"
 }
@@ -432,14 +444,24 @@ cmd_check() {
   expect_status "Energy Insights portal is published" 200 "$DEMO_PORTAL_HOST" /health
   expect_status "Browser wallet is published" 200 "$DEMO_WALLET_HOST" /health
   expect_status "Verifier is published" 200 "$DEMO_VERIFIER_HOST" /health
-  # the request the browser wallet sends a person's browser to Keycloak with
-  sign_in="/realms/$REALM/protocol/openid-connect/auth?client_id=browser-wallet&response_type=code&scope=openid&redirect_uri=https%3A%2F%2F$DEMO_WALLET_HOST%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
-  for keycloak in "$DEMO_KEYCLOAK_CONSUMER_HOST" "$DEMO_KEYCLOAK_PROVIDER_HOST"; do
-    expect_status "$keycloak shows its sign-in page" 200 "$keycloak" "$sign_in"
+  # A visitor company's login is a realm of the buyer's Keycloak. One stands for all of them: the
+  # edge knows them by the pattern of their name.
+  visitor_realm=$("$SCRIPT_DIR/demo-companies.sh" list 2>/dev/null | awk '/ in the demo/ { print $1; exit }')
+  if [ -z "$visitor_realm" ]; then
+    info "There are no visitor companies; their sign-in pages are not checked."
+  fi
+  for page in "$DEMO_KEYCLOAK_CONSUMER_HOST $REALM" "$DEMO_KEYCLOAK_PROVIDER_HOST $REALM" \
+    ${visitor_realm:+"$DEMO_KEYCLOAK_CONSUMER_HOST $visitor_realm"}; do
+    keycloak=${page% *}
+    realm=${page#* }
+    # the request the browser wallet sends a person's browser to Keycloak with
+    sign_in="/realms/$realm/protocol/openid-connect/auth?client_id=browser-wallet&response_type=code&scope=openid&redirect_uri=https%3A%2F%2F$DEMO_WALLET_HOST%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+    expect_status "$keycloak shows the sign-in page of $realm" 200 "$keycloak" "$sign_in"
     expect_refused "$keycloak hides its admin console" "$keycloak" /admin/master/console/
     expect_refused "$keycloak hides its master realm" "$keycloak" /realms/master/.well-known/openid-configuration
-    expect_refused "$keycloak hides its token endpoint" "$keycloak" "/realms/$REALM/protocol/openid-connect/token"
-    expect_refused "$keycloak hides its account pages" "$keycloak" "/realms/$REALM/account/"
+    expect_refused "$keycloak hides the description of $realm" "$keycloak" "/realms/$realm/.well-known/openid-configuration"
+    expect_refused "$keycloak hides the token endpoint of $realm" "$keycloak" "/realms/$realm/protocol/openid-connect/token"
+    expect_refused "$keycloak hides the account pages of $realm" "$keycloak" "/realms/$realm/account/"
     # The allowlist is by path, so a path that reads as allowed and means something else must not
     # get through either.
     for detour in \
@@ -448,9 +470,17 @@ cmd_check() {
       "/resources/..%2fadmin/master/console/" \
       "/resources/..;/admin/master/console/" \
       "//admin/master/console/" \
-      "/realms/$REALM/login-actions/../../master/.well-known/openid-configuration" \
-      "/realms/$REALM/login-actions/%2e%2e/protocol/openid-connect/token" \
-      "/realms/$REALM/login-actions/..;/protocol/openid-connect/certs"; do
+      "/realms/$realm/login-actions/../../master/.well-known/openid-configuration" \
+      "/realms/$realm/login-actions/%2e%2e/protocol/openid-connect/token" \
+      "/realms/$realm/login-actions/..;/protocol/openid-connect/certs" \
+      "/realms/master/account/..%2f..%2f$realm/login-actions/authenticate" \
+      "/realms/master/account/..%2f..%2f..%2fresources/x" \
+      "/admin/master/console/..%2f..%2f..%2frealms/$realm/protocol/openid-connect/auth" \
+      "/realms/visitor-1/../master/protocol/openid-connect/auth" \
+      "/realms/visitor-1%2f..%2fmaster/protocol/openid-connect/auth" \
+      "/realms/visitor-1;/protocol/openid-connect/auth" \
+      "/realms/visitor-x/protocol/openid-connect/auth" \
+      "/realms/visitor-1/login-actions/authenticate%2f..%2f..%2faccount"; do
       expect_refused "$keycloak refuses the detour $detour" "$keycloak" "$detour"
     done
   done
@@ -508,11 +538,15 @@ cmd_urls() {
 For the people who try the demo:
   Marketplace       https://$DEMO_MARKETPLACE_HOST/
   Energy Insights   https://$DEMO_PORTAL_HOST/
-  Sign in with "Continue in this browser" on any login page:
+  Sign in with "Continue in this browser" on any login page.
+  A company per person, which buys and sells on its own:
+    demo/demo-companies.sh list --passwords
+    demo/demo-companies.sh add
+  The two stock companies, which share what their people buy and sell:
     buyer   employee@consumer.org
-    seller  employee@provider.org
-  Their password is DSC_DEMO_USER_PASSWORD in demo/vm.env. An account per
-  person: demo/demo-accounts.sh add <name>@consumer.org
+    seller  employee@provider.org, an administrator of the Marketplace
+  Their password is DSC_DEMO_USER_PASSWORD in demo/vm.env. Another person in
+  one of them: demo/demo-accounts.sh add <name>@consumer.org
 
 For operators, from their own machine:
   ssh -L 8888:127.0.0.1:8888 <user>@<this machine>
@@ -535,6 +569,7 @@ cmd_up() {
   fi
   "$SCRIPT_DIR/local-demo.sh" run || return $?
   "$SCRIPT_DIR/marketplace-demo.sh" portal-prepare --reset || return $?
+  "$SCRIPT_DIR/demo-companies.sh" sync --at-least "$DSC_DEMO_COMPANIES" || return $?
   edge_up || return $?
   cmd_check || return $?
   cmd_urls

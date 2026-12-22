@@ -24,6 +24,9 @@ const config = createConfig({
     { id: "buyer", title: "Fancy Marketplace", emailDomains: ["consumer.example"], realmUrl: "https://consumer.example/realms/r", clientId: "browser-wallet", credential: "marketplace-user-sd" },
     { id: "seller", title: "M&P Operations", emailDomains: ["provider.example"], realmUrl: "https://provider.example/realms/r", clientId: "browser-wallet", credential: "user-sd" },
   ],
+  numberedIssuers: [
+    { id: "visitor-{n}", title: "Visitor company {n}", emailDomain: "visitor-{n}.test", realmUrl: "https://consumer.example/realms/visitor-{n}", clientId: "browser-wallet", credential: "marketplace-user-sd" },
+  ],
   relyingParties: [
     { name: "Marketplace", homeUrl: "https://marketplace.example/", clientId: "did:web:mp", requestUri: MARKETPLACE_REQUEST, callbackUrl: MARKETPLACE_CALLBACK },
     { name: "Portal", homeUrl: "https://portal.example/", clientId: "data-service", callbackUrl: PORTAL_CALLBACK },
@@ -55,12 +58,14 @@ function createBackend() {
     backend.calls.push({ url: url.toString(), form, options });
     const path = url.pathname;
 
+    // the realm of a visitor company nobody created
+    if (path.includes("/realms/visitor-404")) return new Response(JSON.stringify({ error: "Realm does not exist" }), { status: 404 });
     if (path.endsWith("/.well-known/openid-configuration")) {
       const realm = url.toString().replace("/.well-known/openid-configuration", "");
       return json({ authorization_endpoint: `${realm}/auth`, token_endpoint: `${realm}/token`, end_session_endpoint: `${realm}/logout` });
     }
-    if (path === "/.well-known/openid-credential-issuer/realms/r") {
-      const issuer = `${url.origin}/realms/r`;
+    if (path.startsWith("/.well-known/openid-credential-issuer/realms/")) {
+      const issuer = `${url.origin}${path.replace("/.well-known/openid-credential-issuer", "")}`;
       return json({
         credential_issuer: issuer,
         nonce_endpoint: `${issuer}/nonce`,
@@ -131,7 +136,7 @@ async function openBrowser(t) {
   browser.returnFrom = async (keycloak) => {
     const code = keycloak.searchParams.get("scope") === "openid" ? "keycloak-code" : "keycloak-credential-code";
     const back = await browser.send(`/callback?${new URLSearchParams({ state: keycloak.searchParams.get("state"), code })}`);
-    if (!back.location?.includes("/realms/r/auth?")) return back;
+    if (!/\/realms\/[^/]+\/auth\?/.test(back.location)) return back;
     browser.credentialVisit = new URL(back.location);
     return browser.returnFrom(browser.credentialVisit);
   };
@@ -292,6 +297,33 @@ test("the email address alone decides whose login page opens", () => {
   }
   const [buyer, seller] = config.issuers;
   assert.throws(() => createConfig({ ...config, issuers: [buyer, { ...seller, emailDomains: buyer.emailDomains }] }), /consumer\.example/);
+});
+
+test("the number in a visitor company's address picks its realm", async (t) => {
+  assert.deepEqual(issuerFor(config, "tester@visitor-12.test"), {
+    id: "visitor-12", title: "Visitor company 12", emailDomain: "visitor-12.test",
+    realmUrl: "https://consumer.example/realms/visitor-12", clientId: "browser-wallet", credential: "marketplace-user-sd",
+  });
+  for (const domain of ["visitor-.test", "visitor-0.test", "visitor-01.test", "visitor-12345.test", "visitor-1/../r.test", "visitor-1.test.evil", "a.visitor-1.test", "visitor-{n}.test", "visitor-1%2f.test"]) {
+    assert.equal(issuerFor(config, `tester@${domain}`), undefined, domain);
+  }
+  const [series] = config.numberedIssuers;
+  assert.throws(() => createConfig({ ...config, numberedIssuers: [{ ...series, realmUrl: "https://consumer.example/realms/r" }] }), /visitor-\{n\}/);
+
+  const browser = await openBrowser(t);
+  browser.backend.person = "tester@visitor-12.test";
+  const { keycloak, back } = await browser.signIn(await browser.startLogin(), "tester@visitor-12.test");
+  assert.equal(keycloak.origin + keycloak.pathname, "https://consumer.example/realms/visitor-12/auth");
+  assert.match((await browser.send(back.location)).body, /Signed in with Visitor company 12/);
+});
+
+test("the address of a visitor company that does not exist can be corrected", async (t) => {
+  const browser = await openBrowser(t);
+  const request = await browser.startLogin();
+  const refused = await browser.send("/sign-in", { form: { request, email: "tester@visitor-404.test" } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /No company in this demo uses that address/);
+  assert.equal((await browser.signIn(request)).back.location, `/share?request=${request}`);
 });
 
 test("an address of no known company can be corrected", async (t) => {

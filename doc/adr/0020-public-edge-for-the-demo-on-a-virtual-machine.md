@@ -58,7 +58,8 @@ is the only thing that listens on a public interface.
 - A wallet app on a phone does not work against this deployment: the DIDs and status lists are not
   published, and the verifier signs its requests with a certificate of the demo CA.
 - Every buyer belongs to the one buying company and shares its purchases. Accounts that were added
-  to the running demo are gone with the cluster.
+  to the running demo are gone with the cluster. [ADR 0021](0021-visitor-companies-as-realms-of-one-keycloak.md)
+  adds a company per visitor.
 - The files that carry the public names are generated. A new host that a browser opens has to be
   added in three places: `demo/demo-settings.sh`, `demo/vm/render.sh` and the edge's configuration in
   `demo/vm-demo.sh`.

@@ -101,7 +101,7 @@ public abstract class StepDefintions {
         try {
             Request listRequest = new Request.Builder()
                     .get()
-                    .url(baseUrl + apiPath)
+                    .url(baseUrl + apiPath + "?limit=1000")
                     .build();
             try (Response response = HTTP_CLIENT.newCall(listRequest).execute()) {
                 okhttp3.ResponseBody responseBody = response.body();
@@ -143,7 +143,8 @@ public abstract class StepDefintions {
         try {
             Request getPolicies = new Request.Builder()
                     .get()
-                    .url(address + "/policy")
+                    // the PAP answers with 25 policies unless asked for more
+                    .url(address + "/policy?pageSize=1000")
                     .build();
             try (Response response = HTTP_CLIENT.newCall(getPolicies).execute()) {
                 okhttp3.ResponseBody responseBody = response.body();

@@ -50,6 +50,8 @@ spec:
               value: {{ .Values.config.verifierScope | quote }}
             - name: PROTECTED_API_URL
               value: {{ .Values.config.protectedApiUrl | quote }}
+            - name: VISITOR_DATA_URL
+              value: {{ .Values.config.visitorDataUrl | quote }}
             - name: PROTECTED_API_HOST
               value: {{ .Values.config.protectedApiHost | quote }}
             - name: MARKETPLACE_URL

@@ -199,12 +199,12 @@ require_portal_tools() {
   done
 }
 
+# Whether Fancy Marketplace bought the portal. A visitor company (demo/demo-companies.sh) that did
+# has a rule of its own, which names it instead.
 energy_policy_is_installed() {
-  policies=$(proxy_get "$PAP_URL/policy" 2>/dev/null || true)
-  case "$policies" in
-    *"$ENERGY_POLICY_ID"*) return 0 ;;
-    *) return 1 ;;
-  esac
+  proxy_get "$PAP_URL/policy?pageSize=1000" 2>/dev/null |
+    jq -e --arg policy "$ENERGY_POLICY_ID" --arg buyer "\"$CONSUMER_DID\"" \
+      'any(.[]; (.odrl | tostring) as $rule | ($rule | contains($policy)) and ($rule | contains($buyer)))' >/dev/null 2>&1
 }
 
 check_portal_health() {
@@ -512,6 +512,7 @@ cmd_check() {
   check_workload "$kubeconfig" provider statefulset/provider-keycloak
   check_workload "$kubeconfig" provider statefulset/mongodb
   check_workload "$kubeconfig" consumer statefulset/consumer-keycloak
+  check_workload "$kubeconfig" consumer deployment/company-dids
 
   if proxy_get "$MARKETPLACE_URL/" >/dev/null 2>&1; then
     ok "Portless Marketplace UI is reachable through Squid"
@@ -670,6 +671,12 @@ run_feature() {
     return "$feature_status"
   fi
   ok "$label passed. Log: ${log_file#"$REPO_ROOT"/}"
+
+  # The reset also took the trust in the visitor companies, their data and their rules.
+  "$SCRIPT_DIR/demo-companies.sh" sync || {
+    error "The visitor companies are not back yet. Run 'demo/demo-companies.sh sync'."
+    return 1
+  }
 }
 
 run_seed_feature() {

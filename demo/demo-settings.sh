@@ -7,6 +7,7 @@
 #   DSC_DEMO_USER_PASSWORD  password of the demo accounts in both Keycloaks
 #   DSC_DEMO_TLS            certificates of the public edge: acme or internal
 #   DSC_DEMO_ACME_EMAIL     contact address for the certificate authority (optional)
+#   DSC_DEMO_COMPANIES      how many visitor companies "vm-demo.sh up" provides, 0 to 50
 
 DEMO_SETTINGS_DIR=$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 DEMO_SETTINGS_FILE="${DSC_DEMO_SETTINGS_FILE:-$DEMO_SETTINGS_DIR/vm.env}"
@@ -22,6 +23,7 @@ demo_setting_from_file() {
     DSC_DEMO_USER_PASSWORD) [ -n "${DSC_DEMO_USER_PASSWORD+x}" ] || DSC_DEMO_USER_PASSWORD=$setting_value ;;
     DSC_DEMO_TLS) [ -n "${DSC_DEMO_TLS+x}" ] || DSC_DEMO_TLS=$setting_value ;;
     DSC_DEMO_ACME_EMAIL) [ -n "${DSC_DEMO_ACME_EMAIL+x}" ] || DSC_DEMO_ACME_EMAIL=$setting_value ;;
+    DSC_DEMO_COMPANIES) [ -n "${DSC_DEMO_COMPANIES+x}" ] || DSC_DEMO_COMPANIES=$setting_value ;;
     *) printf '[warn] %s: unknown setting %s\n' "$DEMO_SETTINGS_FILE" "$setting_name" >&2 ;;
   esac
 }
@@ -43,6 +45,7 @@ demo_load_settings() {
   : "${DSC_DEMO_USER_PASSWORD:=$DEMO_LAPTOP_PASSWORD}"
   : "${DSC_DEMO_TLS:=acme}"
   : "${DSC_DEMO_ACME_EMAIL:=}"
+  : "${DSC_DEMO_COMPANIES:=5}"
 
   # The domain ends up in YAML, JSON, sed expressions and a CoreDNS regex, and the password in
   # JSON inside YAML. Both are held to characters that mean nothing in any of them.
@@ -64,7 +67,12 @@ demo_load_settings() {
       ;;
   esac
 
-  # The Java seed reads the first two, demo/vm/render.sh all of them.
+  if ! printf '%s\n' "$DSC_DEMO_COMPANIES" | grep -Eq '^([0-9]|[1-4][0-9]|50)$'; then
+    printf '[error] DSC_DEMO_COMPANIES must be a number from 0 to 50, not "%s".\n' "$DSC_DEMO_COMPANIES" >&2
+    return 1
+  fi
+
+  # The Java seed reads the first two, demo/vm/render.sh the first four.
   export DSC_DEMO_BASE_DOMAIN DSC_DEMO_USER_PASSWORD DSC_DEMO_TLS DSC_DEMO_ACME_EMAIL
 
   # The six hosts a person's browser opens. On the laptop the verifier keeps its made-up name,

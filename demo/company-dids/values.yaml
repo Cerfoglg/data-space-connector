@@ -1,0 +1,53 @@
+nameOverride: ""
+fullnameOverride: company-dids
+
+image:
+  repository: quay.io/seamware/did-helper
+  # empty: the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Company n is did:web:<host>:visitor-<n>, read from https://<host>/visitor-<n>/did.json. The name
+# resolves only inside the cluster, where every HTTPS address leads to the ingress controller.
+ingress:
+  annotations:
+    cert-manager.io/cluster-issuer: selfsigned-issuer
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/common-name: demo-companies.test
+    traefik.ingress.kubernetes.io/router.tls: "true"
+  host: demo-companies.test
+  tls:
+    secretName: demo-companies.test-tls
+
+# the Keycloak whose realms are the companies; their public keys are read from it on every request
+keycloakUrl: http://consumer-keycloak:8080
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    cpu: 200m
+    memory: 64Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

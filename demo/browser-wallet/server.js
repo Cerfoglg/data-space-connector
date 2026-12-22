@@ -20,8 +20,12 @@ export function createConfig(source) {
   const domains = source.issuers.flatMap(({ emailDomains }) => emailDomains);
   const repeated = domains.find((domain, index) => domains.indexOf(domain) !== index);
   if (repeated) throw new Error(`two issuers claim the email domain ${repeated}`);
+  const numberedIssuers = source.numberedIssuers ?? [];
+  const unnumbered = numberedIssuers.find(({ emailDomain, realmUrl }) => ![emailDomain, realmUrl].every((value) => value.split("{n}").length === 2));
+  if (unnumbered) throw new Error(`emailDomain and realmUrl of ${unnumbered.id} need {n} exactly once`);
   return Object.freeze({
     ...source,
+    numberedIssuers,
     port: source.port ?? 3000,
     publicBaseUrl: origin(source.publicBaseUrl),
     verifierPublicUrl: origin(source.verifierPublicUrl),
@@ -90,7 +94,20 @@ function defaultLogger(event, details = {}) {
 /** The organisation whose Keycloak knows this email address, judged by the part after the "@". */
 export function issuerFor(config, email) {
   const [, domain] = /^[^\s@]+@([^\s@]+)$/.exec(email) ?? [];
-  return config.issuers.find(({ emailDomains }) => emailDomains.includes(domain));
+  return config.issuers.find(({ emailDomains }) => emailDomains.includes(domain)) ?? numberedIssuerFor(config, domain);
+}
+
+// One of a series that grows while the wallet runs: its number is in the address and stands for {n}.
+// Whether that company exists is for Keycloak to say.
+function numberedIssuerFor(config, domain = "") {
+  for (const series of config.numberedIssuers) {
+    const [before, after] = series.emailDomain.split("{n}");
+    const number = domain.startsWith(before) && domain.endsWith(after) ? domain.slice(before.length, domain.length - after.length) : "";
+    if (/^[1-9][0-9]{0,3}$/.test(number)) {
+      return Object.fromEntries(Object.entries(series).map(([name, value]) => [name, value.replaceAll("{n}", number)]));
+    }
+  }
+  return undefined;
 }
 
 export function createWalletServer({
@@ -106,7 +123,7 @@ export function createWalletServer({
   const apps = config.relyingParties;
 
   // a form here ends at Keycloak or at an app, and browsers hold the redirects of a form to this list
-  const formTargets = [...config.issuers.map(({ realmUrl }) => realmUrl), ...apps.map(({ callbackUrl }) => callbackUrl)];
+  const formTargets = [...[...config.issuers, ...config.numberedIssuers].map(({ realmUrl }) => realmUrl), ...apps.map(({ callbackUrl }) => callbackUrl)];
   const formAction = ["'self'", ...new Set(formTargets.map((url) => new URL(url).origin))].join(" ");
   const headers = (contentType) => ({
     "Cache-Control": "no-store",
@@ -213,11 +230,18 @@ export function createWalletServer({
       const pending = pendingRequest(session, requestId);
       const email = (form.get("email") ?? "").trim().toLowerCase();
       const issuer = issuerFor(config, email);
+      const askAgain = () => sendHtml(response, 400, emailPage({ app: pending.app.name, requestId, rejected: email }));
       if (!issuer) {
-        sendHtml(response, 400, emailPage({ app: pending.app.name, requestId, rejected: email }));
+        askAgain();
         return;
       }
-      await sendToKeycloak(response, session, { requestId, issuer, email });
+      try {
+        await sendToKeycloak(response, session, { requestId, issuer, email });
+      } catch (error) {
+        // a number of a series that no company has, or no longer has
+        if (!["oidc_metadata_http_404", "issuer_metadata_http_404"].includes(error.reason)) throw error;
+        askAgain();
+      }
     },
 
     "GET /callback": async ({ response, url, session }) => {

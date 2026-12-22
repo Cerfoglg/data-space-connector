@@ -76,7 +76,7 @@ On AWS, for example: an `m7i.2xlarge` (or `m7g.2xlarge` for arm64) with a 50 GiB
    ./demo/vm-demo.sh up
    ```
 
-   This deploys the cluster, seeds the Marketplace with its three offerings, starts the edge proxy, and checks what the proxy publishes and what it refuses. Expect 15 to 30 minutes on a new machine, most of it downloads. It ends with the addresses and accounts to hand out.
+   This deploys the cluster, seeds the Marketplace with its three offerings, creates five [visitor companies](#visitor-companies), starts the edge proxy, and checks what the proxy publishes and what it refuses. Expect 15 to 30 minutes on a new machine, most of it downloads. It ends with the addresses and accounts to hand out.
 
 `up` waits until the edge proxy has a certificate for each of the six hosts, which a public certificate authority issues within a minute or two.
 
@@ -84,7 +84,23 @@ On AWS, for example: an `m7i.2xlarge` (or `m7g.2xlarge` for arm64) with a 50 GiB
 
 Nobody can register. Neither realm allows it, and the Marketplace's **Register** link leads to a page of the buyer company's Keycloak that the edge proxy does not publish. You hand the accounts out.
 
-**The stock accounts.** `up` prints them:
+### Visitor companies
+
+Give everybody who tries the demo a company of their own. It starts without purchases, sees only its own orders and offers, and can both buy and sell. `up` creates as many as `DSC_DEMO_COMPANIES` in `demo/vm.env` says, five unless changed, and prints their sign-ins.
+
+```bash
+./demo/demo-companies.sh list --passwords    # what to hand out
+./demo/demo-companies.sh add 3               # more, while the demo runs
+./demo/demo-companies.sh remove visitor-2    # with its offers, data and access rules
+```
+
+Hand out one company per person, and remove it after the visit. Its number is not used again, so nobody inherits what somebody else bought. The sign-ins are saved in `demo/.state/companies` on the machine and stay valid after a reset or a new cluster; the orders and offers do not survive either.
+
+The companies are called `visitor-1`, `visitor-2` and so on. Keep it that way, and do not enter real names, addresses or company names anywhere in the demo: other visitors see each other's offers.
+
+### The two stock companies
+
+Fancy Marketplace buys and M&P Operations sells. `up` prints their accounts:
 
 | Role | Sign in as | Company |
 | --- | --- | --- |
@@ -93,7 +109,7 @@ Nobody can register. Neither realm allows it, and the Marketplace's **Register**
 
 Both have the password `DSC_DEMO_USER_PASSWORD` of `demo/vm.env`.
 
-**An account per person.** On the machine:
+**More people in one of them.** On the machine:
 
 ```bash
 ./demo/demo-accounts.sh add alice@consumer.org --first Alice --last Example
@@ -108,11 +124,23 @@ These accounts live in the cluster and go with it: add them again after `down` a
 
 On any login page, people choose **Continue in this browser**, type their email address, and then their password on their company's page.
 
-**Everybody at a company shares its purchases.** A purchase belongs to the company, not to the person: all buyers see the same orders and can open what one of them bought. To show the demo from "Access denied" again, reset it with `./demo/marketplace-demo.sh portal-prepare --reset`. That removes every order and offering, so agree on it with the people who are using the demo. Accounts stay.
+**Everybody at a company shares its purchases.** A purchase belongs to the company, not to the person: all buyers of Fancy Marketplace see the same orders and can open what one of them bought. To show that company at "Access denied" again, reset the demo with `./demo/marketplace-demo.sh portal-prepare --reset`. That removes every order and offering, those of the visitor companies too, so agree on it with the people who are using the demo. Accounts and visitor companies stay.
 
-## What a tester does
+## What a visitor does
 
-Send people the two addresses, their accounts, and these steps. The buyer and the seller need browser windows that do not share cookies, such as a normal and a private one.
+Send people their sign-in, the addresses, and the parts below that fit. On every login page they choose **Continue in this browser** below the QR code, enter their address, such as `tester@visitor-3.test`, then their password, and choose **Share and sign in**.
+
+**See your own data.** Open `https://energy-insights.<domain>/data/3`, with your company's number. Nobody else can open it yet; try the number of another company.
+
+**Sell it.** Open `https://energy-insights.<domain>/data/3/sell` and follow the steps. It takes a catalogue, a product with the two texts from that page, and an offer. With the procurement mode **Automatic**, buyers get access as soon as they order; with **Manual**, you complete each order yourself.
+
+**Buy something.** Open `https://marketplace.<domain>/`, log in, and under **Browse services** choose **Add to cart** on the offer of another visitor company. Accept its terms, open the cart, choose **Proceed to purchase**, add a billing address, and choose **Checkout**. Invent the address; the phone number has to be a possible one, such as `+44 2079460123`, which is reserved for films. Once the seller has completed the order, the seller's data opens at `https://energy-insights.<domain>/data/<their number>`.
+
+**Without other visitors around**, let one person have two companies, in browser windows that do not share cookies, or let them buy *M&P Energy Insights Portal Access* and complete the order for them as described next.
+
+### The same with the two stock companies
+
+This is the story of the laptop demo. The buyer and the seller need browser windows that do not share cookies, such as a normal and a private one.
 
 1. **See the denial.** Open `https://energy-insights.<domain>/` and choose **Sign in**, then **Continue in this browser** below the QR code. Enter the buyer's email address, then the password on Fancy Marketplace's page, and choose **Share and sign in**. The portal answers that there is no access yet.
 2. **Buy.** Open `https://marketplace.<domain>/` and choose **Login**, **Continue in this browser** and **Share and sign in**. Under **Browse services**, choose **Add to cart** on *M&P Energy Insights Portal Access* and confirm in the side panel. Open the cart, choose **Proceed to purchase**, add a billing address, and choose **Checkout**. Any address will do; the phone number has to be valid for the country code in front of it. The order is listed as *Unchecked*.
@@ -136,7 +164,8 @@ On the machine, the laptop's commands work unchanged and read the same `demo/vm.
 ```bash
 ./demo/vm-demo.sh status                       # cluster, edge proxy, addresses
 ./demo/vm-demo.sh check                        # what the edge publishes and refuses
-./demo/demo-accounts.sh list                   # who can sign in
+./demo/demo-companies.sh list                  # the visitor companies
+./demo/demo-accounts.sh list                   # who can sign in at the stock companies
 ./demo/marketplace-demo.sh check               # readiness of the Marketplace and the sign-in
 ./demo/marketplace-demo.sh portal-prepare --reset
 ./demo/marketplace-demo.sh portal-after
@@ -145,7 +174,8 @@ On the machine, the laptop's commands work unchanged and read the same `demo/vm.
 ./demo/vm-demo.sh down
 ```
 
-- **After a restart of the machine** the edge proxy comes back and the cluster's container stays stopped. Run `./demo/vm-demo.sh down` and `./demo/vm-demo.sh up`. The certificates are kept in `demo/.state/edge`; orders, carts and the accounts you added are not.
+- **Rebuild the cluster about once a month**, with `down` and `up`, and never let it get older than 60 days. The certificates that hold the signing keys of the two stock companies are renewed then, with new keys, and Keycloak keeps signing with the old ones: sign-ins are expected to fail from that moment. A rebuild also clears old orders. The visitor companies come back with the same sign-ins.
+- **After a restart of the machine** the edge proxy comes back and the cluster's container stays stopped. Run `./demo/vm-demo.sh down` and `./demo/vm-demo.sh up`. The certificates are kept in `demo/.state/edge` and the visitor companies in `demo/.state/companies`; orders, carts and the accounts you added are not.
 - **To change the domain or the password**, edit `demo/vm.env`, then `down` and `up`. Both are part of the realms and of the verifier's identity, which are only written when a cluster is created.
 - **To update the demo**, `git pull`, then `down` and `up`.
 - **To take it offline but keep the cluster**, `./demo/vm-demo.sh edge down`. `edge up` publishes it again.
@@ -185,9 +215,10 @@ In step 2, name the domain after that address: `./demo/vm-demo.sh init 192-168-1
 
 ## Limits
 
-- **Demo identities only.** The browser wallet holds every signed-in person's key and credential on the server, and the stock accounts share one password. Every seller account is an administrator of the Marketplace, as the stock seller is.
-- **One buying company.** Every buyer account belongs to Fancy Marketplace and shares its purchases. A company per tester would need a Keycloak realm, an identity and a trust registry entry of its own.
-- **Only the Energy Insights purchase ends in a browser.** The two K8S offerings sell access to an API, which is not one of the six public hosts. They can be ordered, and used through the tunnel only.
+- **Demo identities only.** The browser wallet holds every signed-in person's key and credential on the server, and the stock accounts share one password. Every seller account of M&P Operations is an administrator of the Marketplace, as the stock seller is; the visitor companies are not.
+- **A visitor who sells is hosted.** Their data sits behind the gateway and the policy engine of M&P Operations. In a real data space every provider runs its own and keeps control of its data; say so to people who come as providers.
+- **Sellers can open each other's data.** The rule in a product is installed as the seller wrote it, whatever data it names, and an order for that product then opens that data. Keep nothing but sample data in the demo.
+- **Of M&P Operations' offerings, only Energy Insights ends in a browser.** The two K8S offerings sell access to an API, which is not one of the six public hosts. They can be ordered, and used through the tunnel only.
 - **One cluster, no backups.** State lives in the cluster and goes with it.
 - **No wallet app.** The DIDs and status lists a phone would have to read are not published, and the verifier signs its requests with a certificate of the demo CA. [The laptop demo](./MARKETPLACE_RUNBOOK.md) remains the place for a wallet on a phone.
 - **Public means public.** Anybody who knows the address sees the Marketplace's catalogue and the login pages. Signing in takes an account.
@@ -199,9 +230,18 @@ In step 2, name the domain after that address: `./demo/vm-demo.sh init 192-168-1
 - **`up` or `edge up` stops with "no certificate".** The lines it prints from the edge proxy name the reason. Fix the DNS record or the firewall and run `./demo/vm-demo.sh edge up` again; the cluster keeps running.
 - **`check` reports that Keycloak names itself differently.** The cluster was deployed before the domain was set or changed. `down`, then `up`.
 - **A login ends on a page of `127.0.0.1.nip.io`.** A host that a browser opens is missing from the six. It has to be added to `demo/demo-settings.sh`, `demo/vm/render.sh` and the edge's configuration in `demo/vm-demo.sh`.
+- **A visitor company cannot sign in.** `./demo/demo-companies.sh list` shows whether the demo has it; `sync` brings back what is missing.
 - **Everything else:** [the laptop demo's diagnostics](./README.md#collect-diagnostics-and-component-logs) apply as they are.
 
 ## What was tested
+
+The visitor companies, rehearsed on a laptop with `dsc-demo.localhost` and the edge proxy's own certificates:
+
+- `vm-demo.sh up` from nothing, with two saved companies that came back and three new ones, and `vm-demo.sh check` with every line passing.
+- In browsers without a proxy, through the edge proxy only, two pairs of companies at the same time: each seller opens its data and publishes it with the texts of the guide, the buyer is refused, orders, and opens the data. One pair with the procurement mode Manual, the other with Automatic. None of the others gets in, and neither do the stock companies.
+- `demo-companies.sh` with `add`, `list`, `remove` and `sync`, and a reset with 34 access rules installed, after which the companies are back and only the rules for their own data are left.
+- That the rule of one seller opens the data of another company, see [Limits](#limits).
+- Not tested: the renewal of the certificates after 60 days. That sign-ins fail then follows from the configuration.
 
 In an [OrbStack machine](#in-an-orbstack-machine) (Ubuntu 24.04, arm64, 19.6 GiB of memory), set up from a clone by the steps of this guide, with an `sslip.io` domain and the edge proxy's own certificates:
 

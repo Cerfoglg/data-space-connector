@@ -33,6 +33,8 @@ config:
   verifierScope: legal
   protectedApiUrl: http://provider-apisix-gateway:80/ngsi-ld/v1/entities/urn:ngsi-ld:EnergyReport:fms-1
   protectedApiHost: mp-data-service.127.0.0.1.nip.io
+  # the sample data of the visitor companies (demo/demo-companies.sh); {n} is the company's number
+  visitorDataUrl: http://provider-apisix-gateway:80/ngsi-ld/v1/entities/urn:ngsi-ld:Visitor{n}Report:sample
   marketplaceUrl: https://marketplace.127.0.0.1.nip.io/
   sessionTtlMs: "1800000"
   fetchTimeoutMs: "10000"

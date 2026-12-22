@@ -621,6 +621,27 @@ packaged and rendered like the portal (`template-browser-wallet` in `pom.xml`); 
 - The verifier's registration job skips services that already exist, and realm values only apply to a new realm: after
   changing either, recreate the cluster.
 
+### Visitor companies
+
+`demo/demo-companies.sh` gives people who try the demo a company each (ADR 0021): a realm `visitor-<n>` in the consumer
+Keycloak, made through the admin API while the demo runs. `demo/keycloak-admin.sh` holds what it shares with
+`demo/demo-accounts.sh`.
+
+- The names are a contract between four places: the script, `numberedIssuers` in `demo/browser-wallet/values.yaml`,
+  `visitorAccessRules` and `visitorDataUrl` in `demo/mockservice`, and the `@visitor` matcher in `demo/vm-demo.sh`.
+- The realm is copied from `test-realm` (credential `marketplace-user-sd`, clients `browser-wallet` and the provider's
+  DID), without service accounts and without the `admin` role. Keep it that way: these logins are public on a VM.
+- Keycloak 26.8 signs an SD-JWT only with a key whose certificate is neither missing nor self-signed
+  ("HAIP-6.1.1 violation"). The key comes from a cert-manager `Certificate` with `rotationPolicy: Never` and is posted as
+  an `ecdsa-generated` component; `vc.signing_key_id` has to name it. A wrong key is silently replaced by a new one, which
+  is why the script compares.
+- `status-list-enabled: "false"` has to be set explicitly. Without it the revocation plugin contacts a public server.
+- `demo/company-dids` (did-helper, `DID_TYPE=keycloak`) serves `did:web:demo-companies.test:<realm>` for every realm.
+- A reset wipes the trusted issuers, the rules and the marketplace. `run_feature` in `demo/marketplace-demo.sh` ends with
+  `demo-companies.sh sync` for that reason. The PAP lists 25 policies unless asked for more (`pageSize`), and answers a
+  second `PUT` of a policy with 500.
+- Contract Management installs a product's `policyConfig` as written. A seller can thereby open anybody's data.
+
 ### The demo on a virtual machine
 
 `demo/VM.md` is the runbook and ADR 0020 the reasoning. The cluster is the laptop's; a public domain only changes what
@@ -643,6 +664,8 @@ a browser opens.
   pages and `/resources/*` are forwarded: the realm values carry service-account secrets, so the token, credential,
   account and admin endpoints must stay inside. `demo/vm-demo.sh check` proves both the allowlist and the refusals;
   extend it with the edge.
+- Caddy matches a decoded, tidied path and forwards the raw one, and Keycloak reads the two differently: every matcher
+  for the Keycloaks needs the `not vars_regexp` line that refuses encoded and dotted paths.
 - With a public domain the cluster's ports 8080, 8443 and 8888 bind to `127.0.0.1` (`deploy.portAddress`). The plugin
   cannot do that for the Kubernetes API port 6443, which is why the runbook requires a firewall.
 - `render.sh` replaces the fixture password `test` in the realm values with `DSC_DEMO_USER_PASSWORD`. It matches the
@@ -712,6 +735,7 @@ Run checks proportional to the files changed. Common commands are:
 git diff --check
 bash -n demo/local-demo.sh demo/marketplace-demo.sh demo/prepare-wallet-apk.sh
 bash -n demo/demo-settings.sh demo/demo-accounts.sh demo/vm-demo.sh demo/vm/render.sh demo/vm/bootstrap.sh
+bash -n demo/demo-companies.sh demo/keycloak-admin.sh
 node --check demo/mockservice/server.js
 node --test demo/mockservice/test/server.test.js
 helm lint demo/mockservice
@@ -719,6 +743,8 @@ helm template energy-insights demo/mockservice --namespace provider --skip-tests
 (cd demo/browser-wallet && npm run check && npm test)
 helm lint demo/browser-wallet
 helm template browser-wallet demo/browser-wallet --namespace provider --skip-tests
+helm lint demo/company-dids
+helm template company-dids demo/company-dids --namespace consumer --skip-tests
 ```
 
 For Java/Cucumber or deployment changes, use JDK 17 and the relevant Maven profile/scenario rather than silently

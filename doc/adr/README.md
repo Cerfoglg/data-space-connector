@@ -25,6 +25,7 @@ Short records of decisions that are expensive to reverse or easy to re-litigate.
 | [0018](0018-no-event-payload-signature.md) | Do not sign the event payload; authenticate events at the transport | Accepted | |
 | [0019](0019-browser-wallet-for-the-laptop-demo.md) | Let a browser wallet replace the wallet app in the laptop demo | Accepted | |
 | [0020](0020-public-edge-for-the-demo-on-a-virtual-machine.md) | Publish the demo from a virtual machine through an edge proxy that serves six hosts | Accepted | |
+| [0021](0021-visitor-companies-as-realms-of-one-keycloak.md) | Give people who try the demo a company of their own, as a realm of the buyer's Keycloak | Accepted | |
 
 ADRs 0002 and 0003 constrain the consent-facade's own API, so they are **mirrored** in
 [consent-facade](https://github.com/SEAMWARE/consent-facade) under `doc/adr/` with the same numbers. This repository holds the
@@ -39,4 +40,5 @@ and 0014 belong to [`../eventing/participant-setup.md`](../eventing/participant-
 [`../eventing/specification.md`](../eventing/specification.md), ADRs 0012, 0017 and 0018 to
 [`../eventing/architecture.md`](../eventing/architecture.md) and ADR 0016 to
 [`../eventing/trust-anchor-setup.md`](../eventing/trust-anchor-setup.md). ADR 0019 belongs to
-[`../../demo/README.md`](../../demo/README.md) and ADR 0020 to [`../../demo/VM.md`](../../demo/VM.md).
+[`../../demo/README.md`](../../demo/README.md) and ADRs 0020 and 0021 to
+[`../../demo/VM.md`](../../demo/VM.md).

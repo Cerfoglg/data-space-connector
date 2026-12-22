@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "company-dids.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "company-dids.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "company-dids.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "company-dids.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: did-helper
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            - name: RUN_SERVER
+              value: "true"
+            - name: SERVER_PORT
+              value: {{ .Values.service.port | quote }}
+            # one document per realm, at /<realm>/did.json
+            - name: DID_TYPE
+              value: keycloak
+            - name: KEYCLOAK_HOST
+              value: {{ .Values.keycloakUrl | quote }}
+            - name: HOST_URL
+              value: {{ printf "https://%s" .Values.ingress.host | quote }}
+            # nothing is written, the root filesystem is read-only
+            - name: OUTPUT_FILE
+              value: ""
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

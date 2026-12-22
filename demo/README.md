@@ -134,7 +134,25 @@ kubectl --kubeconfig it/target/k3s.yaml -n consumer get secret issuance-secret -
 
 **For every new cluster.** Accounts added either way disappear with the cluster. To keep one, copy the `employee` entry under `keycloak.realm.users` in [`k3s/consumer.yaml`](../k3s/consumer.yaml) and change its username, names, email, and password. New clusters give every user listed there the credentials automatically.
 
-**Another company.** It needs its own Keycloak realm, identity (DID), and entry in the trust registries. Once those exist, add it to `config.issuers` in the wallet's [`values.yaml`](./browser-wallet/values.yaml) with its `emailDomains`; a domain can belong to one company only.
+**Another company.** Use a [visitor company](#add-visitor-companies). A company of any other kind needs its own Keycloak realm, identity (DID), and entry in the trust registries. Once those exist, add it to `config.issuers` in the wallet's [`values.yaml`](./browser-wallet/values.yaml) with its `emailDomains`; a domain can belong to one company only.
+
+#### Add visitor companies
+
+A visitor company is for one person who tries the demo. It starts without purchases, sees only its own orders and offers, and can both buy and sell. It is a realm in Fancy Marketplace's Keycloak with an identity, trust entries, and a sample report of its own; [ADR 0021](../doc/adr/0021-visitor-companies-as-realms-of-one-keycloak.md) explains the choice.
+
+```bash
+./demo/demo-companies.sh add 2              # prints the sign-ins
+./demo/demo-companies.sh list --passwords
+./demo/demo-companies.sh remove visitor-1
+```
+
+- **Sign in** as `tester@visitor-1.test` with **Continue in this browser**, in the Marketplace and in the portal.
+- **Its data** is at `https://energy-insights.127.0.0.1.nip.io/data/1`. The company itself can open it, everybody else after buying it.
+- **To sell it**, follow `https://energy-insights.127.0.0.1.nip.io/data/1/sell`, which holds the two texts the product form asks for.
+
+The companies are saved in `demo/.state/companies`, which only you can read. A reset brings them back without their orders and offers. After `down` and `run`, they return with the next `marketplace-demo.sh ... --reset`, or with `./demo/demo-companies.sh sync`. The number of a removed company is not used again.
+
+Cluster from before this was added? Recreate it: the service that publishes the identities is part of the deployment.
 
 ### Sign in with an Android wallet
 
