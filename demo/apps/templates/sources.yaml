@@ -1,0 +1,12 @@
+# The services are a few plain JavaScript files without dependencies, so they need no image of their
+# own: this ConfigMap holds them, and an unmodified Node.js image runs them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sources
+data:
+  {{- range $path, $_ := .Files.Glob "src/**.{js,json,svg}" }}
+  {{ $path | trimPrefix "src/" | replace "/" "." }}: {{ $.Files.Get $path | toJson }}
+  {{- end }}
+binaryData:
+  assets.overpass.woff2: {{ .Files.Get "src/assets/overpass.woff2" | b64enc }}

@@ -1,0 +1,6 @@
+# the settings of one installation
+demo.env
+
+# written by an earlier demo, which lives on the branch vm-demo
+.state/
+logs/

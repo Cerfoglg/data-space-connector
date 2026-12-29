@@ -1,0 +1,10 @@
+{
+  "name": "data-space-demo-apps",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "check": "for file in $(find src test -name '*.js'); do node --check \"$file\" || exit 1; done",
+    "test": "node --test 'test/*.test.js'"
+  }
+}

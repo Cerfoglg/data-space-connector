@@ -1,0 +1,35 @@
+# "demo-keys": an authority inside the cluster that certifies the keys of the identities (DIDs) and of
+# the access tokens. Nobody checks who certified those keys, because a DID is trusted for the web
+# address that publishes it. Browsers never see them.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: demo-self-signed
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: demo-keys
+  namespace: cert-manager
+spec:
+  secretName: demo-keys
+  isCA: true
+  commonName: Data space demo keys
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: demo-self-signed
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: demo-keys
+spec:
+  ca:
+    secretName: demo-keys

@@ -1,0 +1,42 @@
+{{- /* the two services with web pages: the guide at the demo's own address, the wallet next to it */ -}}
+{{- range $name, $host := dict "portal" .Values.domain "wallet" (printf "wallet.%s" .Values.domain) }}
+---
+{{ include "app.deployment" (dict "root" $ "name" $name "main" (printf "%s/server.js" $name) "web" true) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  annotations:
+    cert-manager.io/cluster-issuer: demo-tls
+    cert-manager.io/private-key-algorithm: ECDSA
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  name: http
+  tls:
+    - secretName: {{ $name }}-tls
+      hosts:
+        - {{ $host }}
+{{- end }}

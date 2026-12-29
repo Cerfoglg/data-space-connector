@@ -1,0 +1,15 @@
+# "demo-tls": the certificates of the public addresses, issued by Let's Encrypt.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: demo-tls
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: <email>
+    privateKeySecretRef:
+      name: demo-letsencrypt-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

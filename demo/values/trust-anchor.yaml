@@ -1,0 +1,44 @@
+# The trust anchor: the list of who takes part in the data space.
+#
+# Chart: FIWARE trust-anchor. Based on the chart's own examples/trust-anchor.yaml.
+#
+# Every verifier asks this registry whether the company behind a credential is a participant. The
+# read side (TIR) is public. The write side (TIL API) stays inside the cluster; the demo's company
+# manager uses it to add and remove participants.
+
+postgres-operator:
+  enabled: false # installed once for the whole cluster, by demo/lib/cluster.sh
+
+managedPostgres:
+  config:
+    volume:
+      size: 2Gi
+    # consent management is not part of this demo
+    users:
+      consent_manager: null
+    databases:
+      consent_manager: null
+
+trusted-issuers-list:
+  ingress:
+    tir:
+      enabled: true
+      className: traefik
+      annotations:
+        cert-manager.io/cluster-issuer: demo-tls
+        cert-manager.io/private-key-algorithm: ECDSA
+      hosts:
+        - host: trust-anchor.<domain>
+      tls:
+        - secretName: trust-anchor-tls
+          hosts:
+            - trust-anchor.<domain>
+    til:
+      enabled: false
+  deployment:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 512Mi

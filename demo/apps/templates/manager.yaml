@@ -1,0 +1,65 @@
+{{- /* the company manager: no address and no open port, demo.sh runs its commands with kubectl exec */ -}}
+{{ include "app.deployment" (dict "root" . "name" "company-manager" "main" "manager/housekeeping.js" "serviceAccount" "company-manager") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: company-manager
+---
+# the accounts it hands out
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: company-manager
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: company-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: company-manager
+subjects:
+  - kind: ServiceAccount
+    name: company-manager
+    namespace: {{ .Release.Namespace }}
+---
+# the companies' keys and sign-ins, next to the Keycloak they belong to
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: company-manager
+  namespace: companies
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [company-template-realm]
+    verbs: [get]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [create, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: company-manager
+  namespace: companies
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: company-manager
+subjects:
+  - kind: ServiceAccount
+    name: company-manager
+    namespace: {{ .Release.Namespace }}

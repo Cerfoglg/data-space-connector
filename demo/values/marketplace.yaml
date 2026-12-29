@@ -1,0 +1,560 @@
+# The central marketplace: one catalogue for the whole data space, run by a neutral operator.
+#
+# Chart: FIWARE data-space-connector. Based on its examples/provider.yaml and
+# examples/provider-marketplace.yaml, set up as the operator guide describes a central marketplace:
+# doc/deployment-integration/roles/operator/README.md#central-marketplace
+#
+# Companies publish and order products here. The marketplace holds no data and decides nothing about
+# access. When an order is completed, its contract-management tells the seller's connector
+# (values/provider.yaml), which then lets the buyer in.
+
+# --- Identity: did:web:marketplace.<domain> ----------------------------------------------------
+
+did:
+  enabled: true
+  config:
+    server:
+      hostUrl: https://marketplace.<domain>
+      certPath: /certs/tls.crt
+  volumes:
+    - name: certs
+      secret:
+        secretName: identity-key # see extraManifests at the end
+        items:
+          - key: tls.crt
+            path: tls.crt
+  volumeMounts:
+    - name: certs
+      mountPath: /certs
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  ingress:
+    enabled: true
+    className: traefik
+    # The DID document lives on the marketplace's own host, next to the web pages. That host's
+    # certificate is requested by the ingress of the web pages, further below.
+    hosts:
+      - host: marketplace.<domain>
+        paths:
+          - path: /.well-known/did.json
+            pathType: Exact
+          - path: /.well-known/tls.crt
+            pathType: Exact
+    tls:
+      - secretName: marketplace-tls
+        hosts:
+          - marketplace.<domain>
+
+# --- The marketplace's own credential ----------------------------------------------------------
+# With this MarketplaceCredential the marketplace identifies itself at the sellers' connectors.
+# Its own Keycloak issues it; the vc-operator fetches it and renews it. Neither is public.
+
+keycloak:
+  enabled: true
+  keycloak:
+    hostname: http://marketplace-keycloak:8080
+    hostnameStrict: true
+  database:
+    username: keycloak
+    existingSecret: keycloak.postgres.credentials.postgresql.acid.zalan.do
+  ingress:
+    enabled: false
+  # Keycloak signs with the key of the DID: this turns it into the keystore that the realm reads
+  extraInitContainers:
+    - name: prepare-keystore
+      image: alpine/openssl:3.5.5
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          openssl pkcs12 -export \
+            -in /certs-did/tls.crt \
+            -inkey /certs-did/tls.key \
+            -certfile /certs-did/ca.crt \
+            -out /did-material/cert.pfx \
+            -name "didPrivateKey" \
+            -passout env:STORE_PASS
+          chmod 644 /did-material/cert.pfx
+      env:
+        - name: STORE_PASS
+          valueFrom:
+            secretKeyRef:
+              name: keystore-password
+              key: password
+      volumeMounts:
+        - name: did-material
+          mountPath: /did-material
+        - name: did-key
+          mountPath: /certs-did
+          readOnly: true
+  extraVolumeMounts:
+    - name: did-material
+      mountPath: /opt/keycloak/data/marketplace
+    - name: realms
+      mountPath: /opt/keycloak/data/import
+  extraVolumes:
+    - name: did-material
+      emptyDir: {}
+    - name: realms
+      configMap:
+        name: marketplace-realm
+    - name: did-key
+      secret:
+        secretName: identity-key
+  extraEnvVars:
+    - name: KC_HEAP_SIZE
+      value: "1024m"
+    - name: STORE_PASS
+      valueFrom:
+        secretKeyRef:
+          name: keystore-password
+          key: password
+    - name: CM_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: contract-management-client
+          key: client_secret
+  issuerDid: did:web:marketplace.<domain>
+  signingKey:
+    storePath: /opt/keycloak/data/marketplace/cert.pfx
+    storePassword: "${STORE_PASS}"
+    keyAlias: didPrivateKey
+    keyPassword: "${STORE_PASS}"
+    did: did:web:marketplace.<domain>
+    keyAlgorithm: ES256
+  realm:
+    name: marketplace
+    frontendUrl: http://marketplace-keycloak:8080
+    import: true
+    attributes:
+      status-list-enabled: "false"
+    verifiableCredentials:
+      marketplace-credential:
+        attributes:
+          format: jwt_vc_json
+          verifiable_credential_type: MarketplaceCredential
+          credential_signing_alg: ES256
+          credential_build_config.token_jws_type: JWT
+        protocolMappers:
+          - name: context-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-context-mapper
+            config:
+              context: https://www.w3.org/2018/credentials/v1
+          - name: roles-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-target-role-mapper
+            config:
+              claim.name: roles
+              clientId: did:web:marketplace.<domain>
+    clientRoles:
+      did:web:marketplace.<domain>:
+        - name: REPRESENTATIVE
+          description: Acts on behalf of the marketplace
+          clientRole: true
+    clients:
+      - clientId: did:web:marketplace.<domain>
+        description: Roles at the marketplace
+        enabled: true
+        protocol: openid-connect
+        publicClient: false
+        standardFlowEnabled: false
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+      - clientId: contract-management
+        description: Gets the credential of the marketplace
+        enabled: true
+        protocol: openid-connect
+        clientAuthenticatorType: client-secret
+        secret: ${CM_CLIENT_SECRET}
+        publicClient: false
+        serviceAccountsEnabled: true
+        standardFlowEnabled: false
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        attributes:
+          oid4vci.enabled: "true"
+        optionalClientScopes: [marketplace-credential]
+    users:
+      - username: service-account-contract-management
+        enabled: true
+        serviceAccountClientId: contract-management
+        clientRoles:
+          did:web:marketplace.<domain>: [REPRESENTATIVE]
+        verifiableCredentials:
+          - credentialScopeName: marketplace-credential
+
+vc-operator:
+  enabled: true
+  watchNamespaces: [marketplace]
+
+vcCredentials:
+  enabled: true
+  issuers:
+    - name: marketplace-issuer
+      issuerURL: http://marketplace-keycloak:8080/realms/marketplace
+      issuerType: keycloak
+      tokenURL: http://marketplace-keycloak:8080/realms/marketplace/protocol/openid-connect/token
+      auth:
+        existingSecret: contract-management-client
+      requests:
+        - name: marketplace-credential
+          credentialType: marketplace-credential
+          format: jwt_vc_json
+          targetSecretName: vc-marketplace-credential
+          targetSecretKey: credential
+          renewBefore: 5m
+
+# --- Signing in: the verifier ------------------------------------------------------------------
+
+decentralizedIam:
+  enabled: true
+  vcAuthentication:
+    postgres-operator:
+      enabled: false
+    managedPostgres:
+      enabled: true
+      config:
+        postgresql:
+          parameters:
+            # the context broker takes about 50, and twice that while it is being replaced
+            max_connections: "200"
+        volume:
+          size: 5Gi
+        preparedDatabases:
+          ngb:
+            defaultUsers: true
+            schemas:
+              public: {}
+            extensions:
+              postgis: public
+    # Which companies may do what is the sellers' business. The marketplace only asks the trust anchor.
+    trusted-issuers-list:
+      enabled: false
+    vcverifier:
+      ingress:
+        enabled: true
+        className: traefik
+        annotations:
+          cert-manager.io/cluster-issuer: demo-tls
+          cert-manager.io/private-key-algorithm: ECDSA
+          # it reads its certificate again and again, but its key only when it starts
+          cert-manager.io/private-key-rotation-policy: Never
+        hosts:
+          - host: marketplace-verifier.<domain>
+            paths:
+              - /
+        tls:
+          - secretName: verifier-tls
+            hosts:
+              - marketplace-verifier.<domain>
+      deployment:
+        database:
+          existingSecret:
+            name: ccs.postgres.credentials.postgresql.acid.zalan.do
+        server:
+          host: https://marketplace-verifier.<domain>
+        verifier:
+          did: did:web:marketplace.<domain>
+          tirAddress: https://trust-anchor.<domain>
+          supportedModes: ["byValue", "byReference"]
+          clientIdentification:
+            id: x509_san_dns:marketplace-verifier.<domain>
+            keyPath: /client-key/tls.key
+            certificatePath: /client-key/tls.crt
+            requestKeyAlgorithm: ES256
+          generateKey: false
+          keyAlgorithm: RS256
+          keyPath: /token-key/tls.key
+        serverCertificates:
+          signingKey:
+            secretName: verifier-token-key
+            key: tls.key
+        additionalVolumes:
+          - name: client-key
+            secret:
+              secretName: verifier-tls
+        additionalVolumeMounts:
+          - name: client-key
+            mountPath: /client-key
+            readOnly: true
+        configRepo:
+          services:
+            # Signing in to the marketplace. Who may: the employees of every company that takes part
+            # in the data space, which means that the trust anchor lists the company.
+            - id: marketplace
+              defaultOidcScope: openid learcredential
+              # lets the demo's wallet open a login in the same browser, without a QR code
+              authorizationType: DEEPLINK
+              allowedRedirectUris:
+                - https://marketplace.<domain>/auth/oidc-discover/callback
+              oidcScopes:
+                openid learcredential:
+                  credentials:
+                    - type: LegalPersonCredential
+                      trustedParticipantsLists:
+                        - type: ebsi
+                          url: https://trust-anchor.<domain>
+                      trustedIssuersLists:
+                        - type: ebsi
+                          url: "*"
+                      jwtInclusion:
+                        enabled: true
+                        fullInclusion: true
+                  dcql:
+                    credentials:
+                      - id: legal-person-query
+                        format: dc+sd-jwt
+                        multiple: false
+                        claims:
+                          - id: roles-claim
+                            path: [roles]
+                          - id: first-name-claim
+                            path: [firstName]
+                          - id: family-name-claim
+                            path: [familyName]
+                        meta:
+                          vct_values: [LegalPersonCredential]
+      registration:
+        enabled: false # the service above needs none
+  # a marketplace protects no data: no gateway, no policies
+  odrlAuthorization:
+    odrl-pap:
+      enabled: false
+    apisix:
+      enabled: false
+
+# --- The catalogue: TM Forum API on top of Scorpio, both internal ------------------------------
+
+scorpio:
+  db:
+    user: ngb_owner_user
+    existingSecret:
+      enabled: true
+      name: ngb-owner-user.postgres.credentials.postgresql.acid.zalan.do
+      key: password
+
+tm-forum-api:
+  allInOne:
+    enabled: true
+  apiProxy:
+    enabled: false
+
+# --- Telling the sellers: contract-management in central-marketplace mode ----------------------
+
+contract-management:
+  did: did:web:marketplace.<domain>
+  enableCentralMarketplace: true
+  enableOdrlPap: false
+  enableTrustedIssuersList: false
+  enableRainbow: false
+  organization:
+    provider:
+      role: seller # the role under which the web pages below record who offers a product
+  oid4vp:
+    enabled: true
+    credentialsFolder: /credential-repo
+    holder:
+      holderId: did:web:marketplace.<domain>
+      keyType: EC
+      keyPath: /identity-key/tls.key
+      signatureAlgorithm: ECDH-ES
+  services:
+    product-order:
+      url: http://tm-forum-api-svc:8080
+    party:
+      url: http://tm-forum-api-svc:8080
+    product-catalog:
+      url: http://tm-forum-api-svc:8080
+    service-catalog:
+      url: http://tm-forum-api-svc:8080
+    tmforum-agreement-api:
+      url: http://tm-forum-api-svc:8080
+    quote:
+      url: http://tm-forum-api-svc:8080
+  notification:
+    enabled: true
+    host: contract-management
+  deployment:
+    additionalVolumes:
+      - name: credential-repo
+        secret:
+          secretName: vc-marketplace-credential
+          items:
+            - key: credential
+              path: marketplace-credential.jwt
+      - name: identity-key
+        secret:
+          secretName: identity-key
+    additionalVolumeMounts:
+      - name: credential-repo
+        mountPath: /credential-repo
+      - name: identity-key
+        mountPath: /identity-key
+        readOnly: true
+
+# --- The web pages: Business API Ecosystem, with its MongoDB -----------------------------------
+
+managedMongo:
+  enabled: true
+  spec:
+    version: "8.0.12"
+
+marketplace:
+  enabled: true
+  generatePasswords: false # created by demo/lib/releases.sh
+  externalUrl: https://marketplace.<domain>
+  siop:
+    enabled: false
+  oauth:
+    provider: oidc-discover
+    oidc: true
+    server: https://marketplace-verifier.<domain>
+    callbackPath: /auth/oidc-discover/callback
+  tmForum:
+    catalog: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/productCatalogManagement/v4}
+    inventory: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/productInventory/v4}
+    ordering: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/productOrderingManagement/v4}
+    billing: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/accountManagement/v4}
+    usage: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/usageManagement/v4}
+    party: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/party/v4}
+    customer: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/customerManagement/v4}
+    resources: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/resourceCatalog/v4}
+    services: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/serviceCatalogManagement/v4}
+    resourceInventory: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/resourceInventoryManagement/v4}
+    customerBill: {host: tm-forum-api-svc, port: 8080, path: /tmf-api/customerBillManagement/v4}
+  bizEcosystemChargingBackend:
+    loglevel: info
+    deployment:
+      image:
+        # The chart's 11.9.1 cannot check out free products. Remove this once the chart is newer.
+        tag: 11.10.0
+  bizEcosystemLogicProxy:
+    purchaseEnabled: true
+    dataSpaceEnabled: true
+    additionalEnvVars:
+      - name: OTEL_SDK_DISABLED
+        value: "true"
+      - name: BAE_LP_OAUTH2_CLIENT_ID
+        value: marketplace
+      - name: BAE_LP_OAUTH2_CLIENT_SECRET # not checked by the verifier
+        value: unused
+      # The one place where the demo steps in: this is the verifier's own discovery document, served
+      # by the demo's wallet so that "Sign in" opens the wallet instead of a QR code. In your own
+      # installation, use the verifier's address:
+      # https://marketplace-verifier.<domain>/services/marketplace/.well-known/openid-configuration
+      - name: BAE_LP_OIDC_DISCOVERY_URI
+        value: https://wallet.<domain>/marketplace/.well-known/openid-configuration
+      - name: BAE_LP_OIDC_SCOPES
+        value: openid learcredential
+      - name: BAE_LP_OAUTH2_NONCE
+        value: "true"
+      # fewer steps for sellers: their catalogue is created together with their first offer
+      - name: BAE_LP_CATALOG_MANAGEMENT_ENABLED
+        value: "false"
+      # hides a menu entry that needs an analytics server
+      - name: BAE_LP_ANALYTICS_ENABLED
+        value: "false"
+      # "Register here" and the like lead to the visitors' guide
+      - name: BAE_LP_DOME_REGISTER
+        value: https://<domain>
+      - name: BAE_LP_DOME_ABOUT
+        value: https://<domain>
+      - name: BAE_LP_DOME_PUBLISH
+        value: https://<domain>/sell
+      - name: BAE_LP_BILLING_ENGINE_URL
+        value: http://marketplace-biz-ecosystem-charging-backend:8006/charging/api/orderManagement/orders/preview/
+    # Out of the box, the web pages log every request with its headers, and with them the session
+    # cookies of everybody who is signed in. This replaces the file that says so.
+    extraVolumeMounts:
+      - name: web-pages-log
+        mountPath: /opt/business-ecosystem-logic-proxy/log_config.json
+        subPath: log_config.json
+        readOnly: true
+    extraContainerVolumes:
+      - name: web-pages-log
+        configMap:
+          name: web-pages-log
+    ingress:
+      enabled: true
+      className: traefik
+      annotations:
+        cert-manager.io/cluster-issuer: demo-tls
+        cert-manager.io/private-key-algorithm: ECDSA
+        traefik.ingress.kubernetes.io/router.middlewares: marketplace-web-pages@kubernetescrd
+      hosts:
+        - host: marketplace.<domain>
+          paths: ["/"]
+      tls:
+        - secretName: marketplace-tls
+          hosts:
+            - marketplace.<domain>
+
+# --- Keys, and the log setting from above ------------------------------------------------------
+# The keys come from a certificate authority inside the cluster (demo-keys). Nobody checks who
+# issued them: a DID is trusted because of the web address that publishes it.
+
+extraManifests:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-pages-log
+      namespace: "{{ .Release.Namespace }}"
+    data:
+      log_config.json: |
+        {
+          "appenders": { "console": { "type": "console", "layout": { "type": "pattern", "pattern": "%d %p %c - %m" } } },
+          "categories": { "default": { "appenders": ["console"], "level": "info" } }
+        }
+  # The web pages contain a tracking pixel of LinkedIn, which cannot be switched off. With this header,
+  # browsers load only the marketplace's own pictures, its placeholders and the one of the demo's offer.
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: web-pages
+      namespace: "{{ .Release.Namespace }}"
+    spec:
+      headers:
+        contentSecurityPolicy: "img-src 'self' data: blob: https://placehold.co https://<domain>"
+  # The key of the DID. It must survive renewals: a new key would be a new identity.
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: identity-key
+      namespace: "{{ .Release.Namespace }}"
+    spec:
+      secretName: identity-key
+      commonName: marketplace.<domain>
+      dnsNames:
+        - marketplace.<domain>
+      duration: 87600h
+      issuerRef:
+        name: demo-keys
+        kind: ClusterIssuer
+      privateKey:
+        algorithm: ECDSA
+        size: 256
+        encoding: PKCS8
+        rotationPolicy: Never
+  # the key the verifier signs its access tokens with
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: verifier-token-key
+      namespace: "{{ .Release.Namespace }}"
+    spec:
+      secretName: verifier-token-key
+      commonName: marketplace-verifier.<domain>
+      dnsNames:
+        - marketplace-verifier.<domain>
+      duration: 87600h
+      issuerRef:
+        name: demo-keys
+        kind: ClusterIssuer
+      privateKey:
+        algorithm: RSA
+        size: 2048
+        rotationPolicy: Never

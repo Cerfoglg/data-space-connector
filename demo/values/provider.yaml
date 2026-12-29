@@ -1,0 +1,360 @@
+# The provider's connector: the part that guards data and lets buyers in.
+#
+# Chart: FIWARE data-space-connector. Based on its examples/provider.yaml, with the settings for a
+# provider that sells through a central marketplace:
+# doc/deployment-integration/roles/provider/README.md#participating-in-a-central-marketplace
+#
+# In a real data space every company that offers data runs one of these next to its own systems. The
+# demo runs a single one and shares it between all test companies, as a hosting company would do for
+# its customers. Each company has its own data behind it.
+
+# --- Identity: did:web:provider.<domain> -------------------------------------------------------
+
+did:
+  enabled: true
+  config:
+    server:
+      hostUrl: https://provider.<domain>
+      certPath: /certs/tls.crt
+  volumes:
+    - name: certs
+      secret:
+        secretName: identity-key # see extraManifests at the end
+        items:
+          - key: tls.crt
+            path: tls.crt
+  volumeMounts:
+    - name: certs
+      mountPath: /certs
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: demo-tls
+      cert-manager.io/private-key-algorithm: ECDSA
+    hosts:
+      - host: provider.<domain>
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: provider-tls
+        hosts:
+          - provider.<domain>
+
+decentralizedIam:
+  enabled: true
+  vcAuthentication:
+    postgres-operator:
+      enabled: false
+    managedPostgres:
+      enabled: true
+      config:
+        postgresql:
+          parameters:
+            # the context broker takes about 50, and twice that while it is being replaced
+            max_connections: "200"
+        volume:
+          size: 5Gi
+        preparedDatabases:
+          ngb:
+            defaultUsers: true
+            schemas:
+              public: {}
+            extensions:
+              postgis: public
+    trusted-issuers-list:
+      database:
+        username: til
+        existingSecret:
+          enabled: true
+          name: til.postgres.credentials.postgresql.acid.zalan.do
+          key: password
+
+    # --- Who is asking? The verifier checks the credential and hands out an access token ---------
+
+    vcverifier:
+      ingress:
+        enabled: true
+        className: traefik
+        annotations:
+          cert-manager.io/cluster-issuer: demo-tls
+          cert-manager.io/private-key-algorithm: ECDSA
+          # it reads its certificate again and again, but its key only when it starts
+          cert-manager.io/private-key-rotation-policy: Never
+        hosts:
+          - host: provider-verifier.<domain>
+            paths:
+              - /
+        tls:
+          - secretName: verifier-tls
+            hosts:
+              - provider-verifier.<domain>
+      deployment:
+        database:
+          existingSecret:
+            name: ccs.postgres.credentials.postgresql.acid.zalan.do
+        server:
+          host: https://provider-verifier.<domain>
+        verifier:
+          did: did:web:provider.<domain>
+          tirAddress: https://trust-anchor.<domain>
+          supportedModes: ["byValue", "byReference"]
+          clientIdentification:
+            id: x509_san_dns:provider-verifier.<domain>
+            keyPath: /client-key/tls.key
+            certificatePath: /client-key/tls.crt
+            requestKeyAlgorithm: ES256
+          generateKey: false
+          keyAlgorithm: RS256
+          keyPath: /token-key/tls.key
+        serverCertificates:
+          signingKey:
+            secretName: verifier-token-key
+            key: tls.key
+        additionalVolumes:
+          - name: client-key
+            secret:
+              secretName: verifier-tls
+        additionalVolumeMounts:
+          - name: client-key
+            mountPath: /client-key
+            readOnly: true
+        configRepo:
+          services:
+            # Reading data. Every company of the data space may identify itself here. What it may read
+            # is decided afterwards, by the rules of its contracts.
+            - id: data-service
+              defaultOidcScope: default
+              # lets the demo's wallet open a login in the same browser, without a QR code
+              authorizationType: DEEPLINK
+              allowedRedirectUris:
+                - https://<domain>/callback
+              oidcScopes:
+                default:
+                  credentials:
+                    - type: LegalPersonCredential
+                      trustedParticipantsLists:
+                        - type: ebsi
+                          url: https://trust-anchor.<domain>
+                      trustedIssuersLists:
+                        - type: ebsi
+                          url: "*"
+                      jwtInclusion:
+                        enabled: true
+                        fullInclusion: true
+                  dcql:
+                    credentials:
+                      - id: legal-person-query
+                        format: dc+sd-jwt
+                        multiple: false
+                        claims:
+                          - id: roles-claim
+                            path: [roles]
+                        meta:
+                          vct_values: [LegalPersonCredential]
+            # Telling this connector about completed orders, which only the marketplace may do. It
+            # signs in without a browser and names no page to return to, so there is no
+            # allowedRedirectUris: with a list, the verifier would refuse it.
+            - id: contract-management
+              defaultOidcScope: external-marketplace
+              authorizationType: DEEPLINK
+              oidcScopes:
+                external-marketplace:
+                  credentials:
+                    - type: MarketplaceCredential
+                      trustedParticipantsLists:
+                        - type: ebsi
+                          url: https://trust-anchor.<domain>
+                      trustedIssuersLists:
+                        - type: ebsi
+                          url: "*"
+                      jwtInclusion:
+                        enabled: true
+                        fullInclusion: true
+                  dcql:
+                    credentials:
+                      - id: marketplace-query
+                        format: jwt_vc_json
+                        multiple: false
+                        meta:
+                          type_values: [[MarketplaceCredential]]
+      registration:
+        enabled: false # the services above need none
+
+  # --- May they? The gateway asks OPA, which knows the policies of every contract --------------
+
+  odrlAuthorization:
+    odrl-pap:
+      database:
+        username: pap
+        existingSecret:
+          enabled: true
+          name: pap.postgres.credentials.postgresql.acid.zalan.do
+          key: password
+      additionalEnvVars:
+        - name: GENERAL_ORGANIZATION_DID
+          value: did:web:provider.<domain>
+    apisix:
+      apisix:
+        admin:
+          enabled: false
+      ingress:
+        enabled: true
+        className: traefik
+        annotations:
+          cert-manager.io/cluster-issuer: demo-tls
+          cert-manager.io/private-key-algorithm: ECDSA
+        hosts:
+          - host: provider-data.<domain>
+            paths: ["/"]
+          - host: provider-contracts.<domain>
+            paths: ["/"]
+        tls:
+          - secretName: gateway-tls
+            hosts:
+              - provider-data.<domain>
+              - provider-contracts.<domain>
+      routes:
+        # the data: where to get a token ...
+        - uri: /.well-known/openid-configuration
+          host: provider-data.<domain>
+          upstream:
+            nodes:
+              verifier:3000: 1
+            type: roundrobin
+          plugins:
+            proxy-rewrite:
+              uri: /services/data-service/.well-known/openid-configuration
+        # ... and the data itself, for whoever has a token and a policy that allows the request
+        - uri: /ngsi-ld/*
+          host: provider-data.<domain>
+          upstream:
+            nodes:
+              data-service-scorpio:9090: 1
+            type: roundrobin
+          plugins:
+            openid-connect:
+              bearer_only: true
+              use_jwks: true
+              client_id: data-service
+              client_secret: unused
+              ssl_verify: true
+              discovery: https://provider-verifier.<domain>/services/data-service/.well-known/openid-configuration
+            opa:
+              host: http://localhost:8181
+              policy: policy/main
+              with_body: true
+        # messages about completed orders, from the marketplace
+        - uri: /*/.well-known/openid-configuration
+          host: provider-contracts.<domain>
+          upstream:
+            nodes:
+              verifier:3000: 1
+            type: roundrobin
+          plugins:
+            proxy-rewrite:
+              uri: /services/contract-management/.well-known/openid-configuration
+        - uri: /*
+          host: provider-contracts.<domain>
+          upstream:
+            nodes:
+              contract-management:8080: 1
+            type: roundrobin
+          plugins:
+            openid-connect:
+              bearer_only: true
+              use_jwks: true
+              client_id: contract-management
+              client_secret: unused
+              ssl_verify: true
+              discovery: https://provider-verifier.<domain>/services/contract-management/.well-known/openid-configuration
+            opa:
+              host: http://localhost:8181
+              policy: policy/main
+              with_body: true
+
+# --- Turning orders into policies: contract-management -----------------------------------------
+# It gets the orders from the marketplace, so this connector needs no catalogue of its own.
+
+contract-management:
+  did: did:web:provider.<domain>
+  enableCentralMarketplace: true
+  enableOdrlPap: true
+  enableTrustedIssuersList: true
+  enableTmForum: false
+  enableRainbow: false
+  til:
+    credentialType: LegalPersonCredential
+  # There is no TM Forum API here to hear from. The switch alone leaves the subscriptions on, so the
+  # variable has to say it too. The second one repeats the chart's default, which this list replaces.
+  notification:
+    enabled: false
+  additionalEnvVars:
+    - name: NOTIFICATION_ENABLED
+      value: "false"
+    - name: OTEL_SDK_DISABLED
+      value: "true"
+
+tm-forum-api:
+  enabled: false
+
+# --- The data: Scorpio, a FIWARE context broker, filled with made-up readings ------------------
+
+scorpio:
+  db:
+    user: ngb_owner_user
+    existingSecret:
+      enabled: true
+      name: ngb-owner-user.postgres.credentials.postgresql.acid.zalan.do
+      key: password
+
+# the provider's own staff do not sign in anywhere in this demo
+keycloak:
+  enabled: false
+
+# --- Keys (see values/marketplace.yaml) --------------------------------------------------------
+
+extraManifests:
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: identity-key
+      namespace: "{{ .Release.Namespace }}"
+    spec:
+      secretName: identity-key
+      commonName: provider.<domain>
+      dnsNames:
+        - provider.<domain>
+      duration: 87600h
+      issuerRef:
+        name: demo-keys
+        kind: ClusterIssuer
+      privateKey:
+        algorithm: ECDSA
+        size: 256
+        encoding: PKCS8
+        rotationPolicy: Never
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: verifier-token-key
+      namespace: "{{ .Release.Namespace }}"
+    spec:
+      secretName: verifier-token-key
+      commonName: provider-verifier.<domain>
+      dnsNames:
+        - provider-verifier.<domain>
+      duration: 87600h
+      issuerRef:
+        name: demo-keys
+        kind: ClusterIssuer
+      privateKey:
+        algorithm: RSA
+        size: 2048
+        rotationPolicy: Never

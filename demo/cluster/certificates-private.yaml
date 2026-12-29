@@ -1,0 +1,121 @@
+# "demo-tls" for a rehearsal: the certificates of the public addresses come from an authority of our
+# own, because Let's Encrypt cannot reach the machine.
+#
+# The services check each other's certificates and must therefore trust this authority. Switching the
+# checks off would be easier, but the rehearsal would then no longer be the real thing. Instead, every
+# pod of the demo gets the authority added to the public ones it already trusts. The connector's own
+# settings stay the same as with Let's Encrypt.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: demo-tls
+  namespace: cert-manager
+spec:
+  secretName: demo-tls
+  isCA: true
+  commonName: Data space demo rehearsal
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: demo-self-signed
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: demo-tls
+spec:
+  ca:
+    secretName: demo-tls
+---
+# writes the ConfigMap "demo-ca" into every namespace of the demo
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: demo-ca
+spec:
+  sources:
+    - useDefaultCAs: true
+    - secret:
+        name: demo-tls
+        key: tls.crt
+  target:
+    namespaceSelector:
+      matchLabels:
+        data-space-demo/rehearsal: "true"
+    configMap:
+      key: ca-certificates.crt
+    additionalFormats:
+      pkcs12:
+        key: truststore.p12
+        password: changeit
+---
+# puts it where programs look for it: at the usual place, and in the variables of those that have
+# their own list (curl, Go, Node.js, Python, Java)
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: demo-ca
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        data-space-demo/rehearsal: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  variables:
+    - name: names
+      expression: >-
+        object.spec.containers.map(c, c.name)
+    - name: initNames
+      expression: >-
+        has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.name) : []
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            spec: Object.spec{
+              volumes: [Object.spec.volumes{
+                name: "demo-ca",
+                configMap: Object.spec.volumes.configMap{name: "demo-ca"}
+              }],
+              containers: variables.names.map(n, Object.spec.containers{
+                name: n,
+                volumeMounts: [
+                  Object.spec.containers.volumeMounts{name: "demo-ca", mountPath: "/etc/demo-ca", readOnly: true},
+                  Object.spec.containers.volumeMounts{name: "demo-ca", mountPath: "/etc/ssl/certs/ca-certificates.crt", subPath: "ca-certificates.crt", readOnly: true}
+                ],
+                env: [
+                  Object.spec.containers.env{name: "SSL_CERT_FILE", value: "/etc/demo-ca/ca-certificates.crt"},
+                  Object.spec.containers.env{name: "CURL_CA_BUNDLE", value: "/etc/demo-ca/ca-certificates.crt"},
+                  Object.spec.containers.env{name: "NODE_EXTRA_CA_CERTS", value: "/etc/demo-ca/ca-certificates.crt"},
+                  Object.spec.containers.env{name: "REQUESTS_CA_BUNDLE", value: "/etc/demo-ca/ca-certificates.crt"},
+                  Object.spec.containers.env{name: "JAVA_TOOL_OPTIONS", value: "-Djavax.net.ssl.trustStore=/etc/demo-ca/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit"}
+                ]
+              }),
+              initContainers: variables.initNames.map(n, Object.spec.initContainers{
+                name: n,
+                volumeMounts: [Object.spec.initContainers.volumeMounts{name: "demo-ca", mountPath: "/etc/demo-ca", readOnly: true}],
+                env: [
+                  Object.spec.initContainers.env{name: "SSL_CERT_FILE", value: "/etc/demo-ca/ca-certificates.crt"},
+                  Object.spec.initContainers.env{name: "CURL_CA_BUNDLE", value: "/etc/demo-ca/ca-certificates.crt"}
+                ]
+              })
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: demo-ca
+spec:
+  policyName: demo-ca

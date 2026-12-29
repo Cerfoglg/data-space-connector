@@ -1,0 +1,14 @@
+# The parts of the demo call each other by their public names, as they would in a real data space.
+# This rule answers those names inside the cluster with the address of Traefik, so that the calls do
+# not have to leave the machine and come back.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  demo.override: |
+    rewrite stop {
+      name regex ^(.*\.)?<domain-as-regex>\.$ traefik.kube-system.svc.cluster.local
+      answer auto
+    }

@@ -1,0 +1,200 @@
+# The companies that visitors play: their identities and their sign-in.
+#
+# Chart: FIWARE data-space-connector, as a consumer. Based on its examples/consumer.yaml.
+#
+# A company takes part in a data space with two things: a DID (its identity) and Keycloak, which
+# knows its employees and issues their credentials. In a real data space every company runs its own.
+# The demo hosts all of them in one Keycloak, one realm per company, so that a new company takes
+# seconds and no extra memory.
+#
+# The realm below is a template. Nobody signs in to it. "demo.sh company add" copies it for each
+# company and replaces "company-template" with the company's own name.
+
+# --- Identity: did:web:companies.<domain>:<company> --------------------------------------------
+
+did:
+  enabled: true
+  config:
+    server:
+      # publishes the DID document of every realm, with the keys that realm signs with
+      didType: keycloak
+      keycloakHost: http://companies-keycloak:8080
+      hostUrl: https://companies.<domain>
+      # for a document that this mode builds at start and never uses; the default needs a key file
+      outputFormat: json
+    generateKey:
+      enabled: false
+  securityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  ingress:
+    enabled: true
+    className: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: demo-tls
+      cert-manager.io/private-key-algorithm: ECDSA
+    hosts:
+      - host: companies.<domain>
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: companies-tls
+        hosts:
+          - companies.<domain>
+
+# --- Sign-in and credentials: Keycloak ---------------------------------------------------------
+
+keycloak:
+  enabled: true
+  keycloak:
+    hostname: https://companies.<domain>
+    hostnameStrict: true
+  database:
+    username: keycloak
+    existingSecret: keycloak.postgres.credentials.postgresql.acid.zalan.do
+  ingress:
+    enabled: true
+    className: traefik
+    hosts:
+      - host: companies.<domain>
+        paths:
+          # The static files of the sign-in pages. Each company's realm gets a path of its own when
+          # the company is added. The admin console and the master realm are never published.
+          - path: /resources
+            pathType: Prefix
+    tls:
+      - secretName: companies-tls # requested by the DID's ingress above
+        hosts:
+          - companies.<domain>
+  # nothing is imported at start: the company manager creates the realms
+  extraVolumeMounts: []
+  extraVolumes: []
+  extraEnvVars:
+    - name: KC_HEAP_SIZE
+      value: "1024m"
+  issuerDid: did:web:companies.<domain>:company-template
+  realm:
+    name: company-template
+    frontendUrl: https://companies.<domain>
+    # renders the realm into the ConfigMap company-template-realm, which the company manager reads
+    import: true
+    attributes:
+      # off, and said explicitly: left out, the revocation plugin looks for a public server
+      status-list-enabled: "false"
+    # The one credential of this demo. It says who somebody is and what they may do at the provider.
+    # The marketplace reads it to sign people in, the provider to decide who may read data.
+    verifiableCredentials:
+      legal-person-credential:
+        attributes:
+          format: dc+sd-jwt
+          verifiable_credential_type: LegalPersonCredential
+          credential_signing_alg: ES256
+          credential_build_config.token_jws_type: dc+sd-jwt
+          credential_build_config.sd_jwt.visible_claims: iss,iat,nbf,exp,cnf,vct,status,roles,email,companyName
+          # a credential works only in the wallet that fetched it: the wallet has to prove its key
+          binding_required: "true"
+          binding_required_proof_types: jwt
+          cryptographic_binding_methods_supported: jwk
+        protocolMappers:
+          - name: email-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: email
+              userAttribute: email
+          - name: firstName-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: firstName
+              userAttribute: firstName
+          - name: familyName-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-user-attribute-mapper
+            config:
+              claim.name: familyName
+              userAttribute: lastName
+          - name: companyName-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-static-claim-mapper
+            config:
+              claim.name: companyName
+              staticValue: company-template
+          - name: roles-mapper
+            protocol: oid4vc
+            protocolMapper: oid4vc-target-role-mapper
+            config:
+              claim.name: roles
+              clientId: did:web:provider.<domain>
+    # The roles an employee can hold at the provider. The access rules of the products ask for
+    # READER.
+    clientRoles:
+      did:web:provider.<domain>:
+        - name: READER
+          description: May read the data the company has a contract for
+          clientRole: true
+    clients:
+      # only holds the roles above; nobody can sign in with it
+      - clientId: did:web:provider.<domain>
+        description: Roles of the employees at the provider
+        enabled: true
+        protocol: openid-connect
+        publicClient: false
+        standardFlowEnabled: false
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+      # the demo's wallet, which fetches the credential after somebody signed in
+      - clientId: demo-wallet
+        name: Demo wallet
+        description: Lets people use their credential without a wallet app
+        enabled: true
+        protocol: openid-connect
+        publicClient: true
+        standardFlowEnabled: true
+        implicitFlowEnabled: false
+        directAccessGrantsEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris:
+          - https://wallet.<domain>/callback
+        webOrigins: []
+        attributes:
+          oid4vci.enabled: "true"
+          pkce.code.challenge.method: S256
+        defaultClientScopes: [web-origins, acr, roles, profile, basic, email]
+        optionalClientScopes: [legal-person-credential]
+
+# --- Database: PostgreSQL, run by the operator of the cluster ----------------------------------
+
+decentralizedIam:
+  enabled: true
+  vcAuthentication:
+    postgres-operator:
+      enabled: false
+    managedPostgres:
+      enabled: true
+      config:
+        volume:
+          size: 2Gi
+    # the rest of a connector: a company that only consumes data does not need it
+    vcverifier:
+      enabled: false
+    credentials-config-service:
+      enabled: false
+    trusted-issuers-list:
+      enabled: false
+  odrlAuthorization:
+    odrl-pap:
+      enabled: false
+    apisix:
+      enabled: false
+
+scorpio:
+  enabled: false
+tm-forum-api:
+  enabled: false
+contract-management:
+  enabled: false
